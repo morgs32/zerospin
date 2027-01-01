@@ -264,7 +264,7 @@ describe('Command continuation declarations', () => {
     from: reserve,
     version: 2,
     payload: { quantity: primitives.integer() },
-    up: ({ payload }) => Effect.succeed({ ...payload, quantity: 1 }),
+    up: ({ payload }) => ({ ...payload, quantity: 1 }),
     result: Schema.Number,
   });
   const nextOrders = upgradeService({

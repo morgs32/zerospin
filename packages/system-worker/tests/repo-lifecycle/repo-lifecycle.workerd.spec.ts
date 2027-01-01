@@ -1085,7 +1085,6 @@ const viewer = {
   claims: {
     aggregateId: 'acc_ticket',
     identity: { userId: 'one' },
-    claims: {},
     projection: {},
     identityBindings: {},
   },
@@ -1108,7 +1107,7 @@ const operator = {
   serviceName: 'reservations',
   serviceVersion: 1,
   nodeId: null,
-  claims: { identity: { userId: 'one' }, claims: { department: 'tickets' } },
+  claims: { identity: { userId: 'one' } },
   serviceSessionLock: {
     serviceName: 'reservations',
     serviceVersion: 1,
@@ -3826,11 +3825,10 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('viewer'),
-      claimsSchema: Schema.Struct({ note: largeText }),
+
       authenticate: () =>
         Effect.succeed({
           identity: { userId: 'viewer' },
-          claims: { note: 'large' },
         }),
     },
     selections: { largeNote: queries.findMany(note) },
@@ -4380,7 +4378,7 @@ it.each([
   ['Service name', { ...operator, serviceName: 'missing' }],
   ['Service version', { ...operator, serviceVersion: 2 }],
   [
-    'missing department',
+    'obsolete authored claims',
     { ...operator, claims: { ...operator.claims, claims: {} } },
   ],
   [

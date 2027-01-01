@@ -67,7 +67,6 @@ const key = {
 };
 const claims = {
   identity: { userId: 'rsv_selected' },
-  claims: { role: 'reader' },
 };
 const locks = ([1, 2] as const).map(version => {
   const actor =
@@ -615,7 +614,7 @@ it.each([1, 2] as const)(
     const actor =
       system.services.reservations.releases[serviceVersion].actors
         .membershipViewer;
-    const memberClaims = { identity: { id: 'rsv_member' }, claims: {} };
+    const memberClaims = { identity: { id: 'rsv_member' } };
     const memberLock = makeServiceSessionLock({
       identity: actor.authentication.identity,
       kind: 'service',
@@ -1232,7 +1231,7 @@ it('announces the checkpoint committed between ready and resume before the first
       type: 'pushServiceCommand',
       command: {
         ...viewer,
-        claims: { ...claims, claims: { role: 'stale' } },
+        claims: { ...claims, expiresAt: 1 },
         sessionId: 'sesn_writer',
         sessionIndex: 1,
         pushIndex: 1,
@@ -1266,7 +1265,6 @@ const authenticatedActor = {
 };
 const authenticatedClaims = {
   identity: { userId: 'rsv_authenticated' },
-  claims: { role: 'reader' },
 };
 const authenticatedKey = {
   ...key,
@@ -1386,7 +1384,7 @@ it('provisions a read-only Service Session as the declaring Actor on fresh open'
   const { openProof, claims: expectedClaims } = issued.result.success;
   const untimed = await serviceApi().admit({
     ...authenticatedActor,
-    credentials: { token: 'reader' },
+    credentials: { token: 'untimed-provision' },
   });
   const dropped = await untimed.authorize({
     ...authenticatedSession,
@@ -2056,7 +2054,7 @@ it('retains original Service submissions after compaction across sparse owner po
 it('filters Service resource pages by model lock and resolves only the pushing Node', async () => {
   const reader = await openSocket({ serviceSessionLock: recoveryLock });
   const editor = await openSocket({
-    claims: { ...claims, claims: { role: 'editor' } },
+    claims: { ...claims, expiresAt: Date.UTC(2100, 0, 1) },
     serviceSessionLock: recoveryLock,
   });
   const otherNode = await openSocket({ nodeId: 'node_other' });
@@ -2188,7 +2186,7 @@ it('rejects nonportable asserted facts before sending a direct command', async (
   }).getServiceApi(reservationsV1);
   const employee = reservations.actors.employee({
     identity: { employee: 'alice', organization: 'rsv_red' },
-    claims: { role: 'private-role', quota: Infinity },
+    expiresAt: Infinity,
   });
   const error = await Effect.runPromise(
     Effect.flip(
@@ -2250,7 +2248,7 @@ it('rejects nonportable authenticated facts before a ticket or Service position 
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      claims: { identity: { employee: 'alice' }, claims: { quota: 1 } },
+      claims: { identity: { employee: 'alice' } },
     },
   });
 });

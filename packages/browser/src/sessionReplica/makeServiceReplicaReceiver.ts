@@ -214,6 +214,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
           const decodedClaims = Object.freeze(
             yield* Schema.decodeUnknownEffect(definition.claimsSchema)(
               structuredClone(encodedClaims),
+              { onExcessProperty: 'error' },
             ).pipe(
               mapParseError({
                 code: 'session-claims-mismatch',

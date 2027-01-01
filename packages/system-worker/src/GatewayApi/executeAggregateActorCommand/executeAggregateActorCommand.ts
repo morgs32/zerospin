@@ -25,7 +25,7 @@ export const executeAggregateActorCommand = rpcMethod({
       actorName,
       actorVersion,
     } = submission;
-    const { identity, claims, expiresAt } = yield* authenticateAggregateActor({
+    const { identity, expiresAt } = yield* authenticateAggregateActor({
       aggregateName,
       aggregateVersion,
       actorName,
@@ -37,7 +37,6 @@ export const executeAggregateActorCommand = rpcMethod({
       origin: 'direct' as const,
       claims: {
         identity,
-        claims,
         ...(expiresAt === undefined ? {} : { expiresAt }),
       },
     };

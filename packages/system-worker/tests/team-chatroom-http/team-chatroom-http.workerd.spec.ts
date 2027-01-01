@@ -137,7 +137,7 @@ it.each([
 );
 
 const directTeam = instance.getAggregateApi(teamV2, 'uploads');
-const aliceFacts = { identity: { userId: 'user_alice' }, claims: {} };
+const aliceFacts = { identity: { userId: 'user_alice' } };
 const forgedMessage = {
   messageId: 'msg_untrusted',
   body: 'Forged',
@@ -433,7 +433,7 @@ it('recovers a lost admission reply and routes equal invitation IDs by Team', as
   expect(await Effect.runPromise(offers)).toEqual(originals);
 
   // 5 — Team commits the response directly. Users learns it through the subscription.
-  const bobFacts = { identity: { userId: 'user_bob' }, claims: {} };
+  const bobFacts = { identity: { userId: 'user_bob' } };
   const joined = await Effect.runPromise(
     instance
       .getAggregateApi(teamV2, teamId)
@@ -521,7 +521,6 @@ it('serves ready copies only to current members of the addressed Team', async ()
   const team = instance.getAggregateApi(teamV2, 'uploads');
   const member = team.actors.member({
     identity: { userId: 'user_alice' },
-    claims: {},
   });
   const messageId = 'msg_mixed';
   const sent = await Effect.runPromise(

@@ -1,14 +1,14 @@
 import {
   DownFactsSchema,
   prepareDownFacts,
+  readPreparedFactFields,
 } from '@zerospin/core/actor/adaptActorFacts';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
-import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
@@ -97,26 +97,14 @@ export function prepareServiceReplaySource(
       actorReplay === undefined
         ? yield* decodeAndAdaptPayload(contract, { command })
         : actorReplay.sourcePayload;
-    let adaptedPayload = command.payload;
-    if (
+    const downgrade =
       receivingContractVersion !== null &&
-      receivingContractVersion < command.contractVersion
+      receivingContractVersion < command.contractVersion;
+    if (
+      downgrade &&
+      !resolveContractVersion(contract, receivingContractVersion)
     ) {
-      if (
-        resolveContractVersion(contract, receivingContractVersion) === undefined
-      ) {
-        return { _tag: 'Unsupported' } as const;
-      }
-      const adapted = yield* adaptPayload(contract, {
-        fromVersion: command.contractVersion,
-        toVersion: receivingContractVersion,
-        payload: sourcePayload,
-        history: payloadHistory(command, actorClaims),
-      });
-      adaptedPayload = yield* encodePayload(contract, {
-        version: receivingContractVersion,
-        payload: adapted,
-      });
+      return { _tag: 'Unsupported' } as const;
     }
     const downFacts = yield* Effect.result(
       prepareDownFacts({
@@ -129,7 +117,7 @@ export function prepareServiceReplaySource(
     );
     if (downFacts._tag === 'Failure') {
       if (
-        downFacts.failure === DownAdapterRefused &&
+        downFacts.failure === AdapterRefused &&
         receivingActorVersion !== null
       ) {
         return {
@@ -138,6 +126,30 @@ export function prepareServiceReplaySource(
         } as const;
       }
       return yield* Effect.fail(downFacts.failure);
+    }
+    let adaptedPayload = command.payload;
+    if (downgrade) {
+      if (
+        actorReplay !== undefined &&
+        (receivingActorVersion === null ||
+          receivingActorVersion > actorReplay.actor.version)
+      ) {
+        // The source Worker cannot run a newer Actor's identity adapter.
+        return yield* makeZerospinError('actor-facts-adapter-missing');
+      }
+      const identity = downFacts.success
+        ? readPreparedFactFields(downFacts.success.identity)
+        : actorReplay?.actorClaims.identity;
+      const adapted = yield* adaptPayload(contract, {
+        fromVersion: command.contractVersion,
+        toVersion: receivingContractVersion,
+        payload: sourcePayload,
+        identity,
+      });
+      adaptedPayload = yield* encodePayload(contract, {
+        version: receivingContractVersion,
+        payload: adapted,
+      });
     }
     return {
       _tag: 'Prepared',
@@ -156,7 +168,7 @@ export function prepareServiceReplaySource(
     } satisfies IPreparedServiceReplayInput;
   }).pipe(
     Effect.catchIf(
-      failure => failure === DownAdapterRefused,
+      failure => failure === AdapterRefused,
       () => Effect.succeed({ _tag: 'Unsupported' } as const),
     ),
   );

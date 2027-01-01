@@ -40,6 +40,7 @@ import { stagedPayloads } from './stagedPayloads.ts';
 import config, { system } from './system.ts';
 import { teamV2 } from './teamV2.ts';
 import { userV1 } from './userV1.ts';
+import { writerV1 } from './writerV1.ts';
 
 const systemId = getInstanceSystemId();
 const api = getNativeSystemApi(systemId);
@@ -166,7 +167,6 @@ async function followSocket(
 const directIdentity = { userId: 'user_bob', organizationId: 'org_acme' };
 const directFacts = {
   identity: directIdentity,
-  claims: { role: 'moderator' },
   expiresAt: Date.UTC(2100, 0, 1),
 };
 const directInput = {
@@ -176,7 +176,7 @@ const directInput = {
 } as const;
 const encodedInput = { ...directInput, attachments: '[]' };
 
-const memberFacts = { identity: { userId: 'user_alice' }, claims: {} };
+const memberFacts = { identity: { userId: 'user_alice' } };
 const memberMessage = {
   aggregateName: 'team',
   aggregateVersion: 2,
@@ -292,20 +292,20 @@ it.each([
     'command-claims-unsupported',
   ],
   [
-    'extra policy claim',
+    'obsolete authored claims',
     {
       actorName: 'moderator',
       actorVersion: 1,
       claims: { ...directFacts, claims: { role: 'moderator', admin: true } },
     },
-    'command-claims-unsupported',
+    'system-api-arguments-invalid',
   ],
   [
-    'nonempty member claims',
+    'obsolete member claims',
     {
       claims: { ...memberFacts, claims: { admin: true } },
     },
-    'command-claims-unsupported',
+    'system-api-arguments-invalid',
   ],
   [
     'credential assertion',
@@ -790,7 +790,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
           contractVersion: 2,
           claims: {
             identity,
-            claims: actorName === 'member' ? {} : { role: 'moderator' },
           },
           payload: JSON.stringify({ ...original, senderUserId: other }),
         },
@@ -1012,7 +1011,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
   const content = { body: 'Hello Red', attachments: [{ assetId }] };
   const trustedOutcome = await Effect.runPromise(
     trusted.actors
-      .member({ identity: { userId: 'user_alice' }, claims: {} })
+      .member({ identity: { userId: 'user_alice' } })
       .sendMessage({ ...content, messageId: 'msg_trusted' }),
   );
   const credentialedOutcome = await Effect.runPromise(
@@ -1268,11 +1267,7 @@ it('renews moderator access without provisioning again or moving the expired pus
     .toEqual({ code: 4001, reason: 'session-access-expired' });
   expect(await progress()).toEqual(opened);
 
-  // 3 — A fresh deadline cannot restore a missing role or change the opened Session.
-  const reader = await moderator.authenticate({
-    aggregateId,
-    credentials: { assertion: 'bob-reader' },
-  });
+  // 3 — A fresh deadline cannot change the opened Session.
   const moved = await moderator.authenticate({
     aggregateId,
     credentials: { assertion: 'bob-moved' },
@@ -1322,7 +1317,6 @@ it('renews moderator access without provisioning again or moving the expired pus
       { expectedClaims: { ...claims, identityBindings: {} } },
       'session-claims-mismatch',
     ],
-    ['lost role', reader, {}, 'session-access-revoked'],
     ['changed verified organization', moved, {}, 'session-claims-mismatch'],
     [
       'different organization',
@@ -1401,7 +1395,7 @@ it('renews moderator access without provisioning again or moving the expired pus
     {
       ...command,
       id,
-      claims: { ...result.success.claims, claims: { role: 'moderator' } },
+      claims: result.success.claims,
       outcome: { _tag: 'Success' },
     },
   ]);
@@ -1611,7 +1605,7 @@ it('reads a Team snapshot without starting an Actor and withholds it after membe
   expect(repos.map(repo => repo.repoName)).not.toContain(repoName);
 });
 
-it('requires the verified moderator role even for a Team member', async () => {
+it('requires current Team membership for the verified moderator identity', async () => {
   const moderator = new AggregateApi(moderatorTeamSession);
   const member = await Effect.runPromise(
     api.executeSystemAggregateCommand(teamV2, {
@@ -1623,7 +1617,7 @@ it('requires the verified moderator role even for a Team member', async () => {
   expect(member._tag).toBe('Success');
   const access = await moderator.authenticate({
     aggregateId: 'private',
-    credentials: { assertion: 'bob-reader' },
+    credentials: { assertion: 'team-outsider' },
   });
   const session = await access.openSession(moderatorRequest);
   const { result } = await session.getSnapshot({
@@ -1713,7 +1707,7 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
   for (const [assertion, request, code] of [
     ['invalid', moderatorRequest, 'aggregate-authentication-failed'],
     ['bob-moderator', wrongLock, 'aggregate-session-lock-unsupported'],
-    ['bob-reader', moderatorRequest, 'session-access-revoked'],
+    ['team-outsider', moderatorRequest, 'session-access-revoked'],
   ] as const) {
     const access = await moderator.authenticate({
       aggregateId,
@@ -1727,7 +1721,7 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
     if (code === 'session-access-revoked' && result._tag === 'Failure') {
       expect(result.failure.extra).toEqual({
-        identity: { userId: 'user_bob', organizationId: 'org_acme' },
+        identity: { userId: 'user_outsider', organizationId: 'org_acme' },
       });
     }
   }
@@ -1807,7 +1801,7 @@ async function openRoomReader(
       ...owner,
       sessionName,
       identity: chatIdentity,
-      claimsSchema: Schema.Struct({}),
+      claimsSchema: writerV1.claimsSchema,
       modelNames: ['message'],
       models: { message: messageV1 },
       contracts: { post: postV1 },

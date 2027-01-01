@@ -1,6 +1,6 @@
 ---
 title: Actors and authorization
-description: Bind verified identity, query visibility, and command authority without trusting browser claims.
+description: Bind verified identity, query visibility, and command authority.
 order: 5
 ---
 
@@ -81,7 +81,7 @@ In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-serv
 
 ## Authenticate credentials on the server
 
-Shopping verifies Clerk credentials on the server before deriving `userId`. Each authenticated Actor declares its own `authentication.identity` and returns `{ identity, claims, expiresAt? }`. An Aggregate also receives the requested `aggregateId` independently of those facts.
+Shopping verifies Clerk credentials on the server before deriving `userId`. Each authenticated Actor declares its own `authentication.identity` and returns `{ identity, expiresAt? }`. An Aggregate also receives the requested `aggregateId` independently of those facts.
 
 For [direct calls with credentials](/reference/sdk#direct-commands-with-credentials),
 `GatewayApi.executeAggregateActorCommand` and `GatewayApi.executeServiceActorCommand`
@@ -123,7 +123,7 @@ tickets call `authenticate` again, then select the Session with
 `renewSession({ sessionName, aggregateSessionLock, expectedClaims, openProof })`.
 `AggregateAccessApi.renewSession` verifies the binding, validates the lock
 against the running release and calls `requireSessionAccess` with the newly
-authenticated claims and expiry. A Session opened with an expiry requires a
+verified identity and expiry. A Session opened with an expiry requires a
 valid deadline on renewal. Once that deadline passes, repeating the same
 credential cannot restore access. Renewal never calls `initialize`.
 
@@ -139,23 +139,23 @@ A challenge requires a later verified deadline for the same identity. A
 repeated expired credential leaves the Node offline until a new resume
 signal. A temporary outage allows a retry. In both cases the pending command
 keeps its original `nodeId`, `pushIndex` and payload. A fresh admission uses
-the renewed Actor claims. When automatic delivery is paused, a manual
+the verified identity and expiry from renewal. When automatic delivery is paused, a manual
 push retries only its selected position. If replay already covers that
 position, the next command stays paused.
 
 For a Service, `ServiceAccessApi.authorize` passes the session lock, session
-name and verified claims to `ServiceVersionRepo.authorizeServiceSession`.
+name and verified identity to `ServiceVersionRepo.authorizeServiceSession`.
 Both families check the Actor name and version against the authenticated
 selection. The resulting session capability carries only the admitted
 model and contract selections. A supplied `expectedClaims` checks that the
-identity still matches. It cannot replace the verified claims. To renew a Service
+identity still matches. To renew a Service
 Session, pass the ticket’s `openProof` and public `expectedClaims` to
 `ServiceAccessApi.authorize` after authenticating again. The proof binds the
 original identity and lock. Renewal checks access without running the initializer.
 
 Ticket and snapshot responses include the verified identity, selected identity
-bindings and any deadline. Policy claims and the return value of `authorize`
-stay on the backend.
+bindings and any deadline. The private access record returned by `authorize`
+stays on the backend.
 
 Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
@@ -165,7 +165,7 @@ Connected browser Actors require credential verification. Mock and standalone Se
 
 Both Aggregate and Service Actors use `authorize` for fresh opens, renewals,
 Node enrollment, snapshots, resume, catch-up, live delivery and fresh command
-admission and original execution. The policy receives the verified `identity` and `claims`, a read-only
+admission and original execution. The policy receives the verified `identity`, a read-only
 `db` over the Actor's declared models and any named `aggregateApis`. Only an
 Aggregate Actor receives `aggregateId`. Keep membership private by leaving it
 out of the Actor’s `exposedModels`.
@@ -238,7 +238,7 @@ the selected models and grants. It cannot prove continuing membership.
 ### Open and resume a protected session
 
 1. `AggregateAccessApi.openSession` checks the authenticated selection and
-   claims. `AggregateVersionRepo.authorizeAggregateSession` validates the lock,
+   verified identity. `AggregateVersionRepo.authorizeAggregateSession` validates the lock,
    checks access and runs any initializer before `openSession` issues
    `AggregateSessionApi`.
 2. `AggregateSessionApi.getSnapshot` checks access again before reading.
@@ -305,7 +305,7 @@ fixed history bound without enrolling a continuing feed.
 Expiry after admission leaves the command eligible to run.
 `AggregateVersionRepo.finalizeCommand` and `ServiceVersionRepo.executeCommand`
 first recover any committed evaluation. For the next uncommitted original,
-they call `authorize` with the admitted identity and claims. Pinned reads
+they call `authorize` with the admitted identity. Pinned reads
 finish before the synchronous write transaction starts. A grant at that
 moment lets the attempt finish even if membership changes before commit.
 An interruption before commit requires a fresh check. An unavailable read
@@ -344,7 +344,7 @@ Selections alone do not authorize commands. The admission path verifies that the
 Declare `guards` on the Actor in both families. Each guard receives
 `payload`, `failures` and the Actor’s canonical read-only `db`. Aggregate
 guards also receive `aggregateId`. Authenticated guards receive verified
-`identity` and `claims`. Each field declared in `accessSchema` is available as
+`identity`. Each field declared in `accessSchema` is available as
 an Effect. For example, a Mailbox guard can use the role from the membership
 check above.
 
@@ -382,7 +382,7 @@ Both families reuse an inherited capture as long as its original database models
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Declare one optional `session.initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`, not for Session startup.
+Use `authorize` for read-only checks against the declared database, verified identity. Aggregate policies also receive the bound address. Declare one optional `session.initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`, not for Session startup.
 
 After a fresh authorized open, the declaration grants that command on its exact owner release with origin `initialization` and the declaring Actor. It does not grant a direct or Session submission. The first connected snapshot includes at least the command's committed position within the authorized selection; the open need not wait for descendants. A failed initializer outcome refuses the open. Renewal does not initialize again, and reopening offline does not promise a fresh snapshot.
 

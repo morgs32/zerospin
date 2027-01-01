@@ -4,9 +4,9 @@ import {
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
@@ -27,7 +27,6 @@ export const PreparedAggregateReplayPayloadSchema = Schema.Union([
       Schema.Struct({
         aggregateId: Schema.String,
         identity: Schema.Record(Schema.String, Schema.Unknown),
-        claims: Schema.Record(Schema.String, Schema.Unknown),
       }),
     ),
     sourceHasExtension: Schema.Boolean,
@@ -78,7 +77,7 @@ export const resolveAggregateExecution = makeFn(
           'aggregate-replay-prepared-payload-invalid',
         );
       }
-      return yield* Effect.fail(DownAdapterRefused);
+      return yield* Effect.fail(AdapterRefused);
     }
     if (
       command.origin === 'continuation' &&
@@ -118,8 +117,21 @@ export const resolveAggregateExecution = makeFn(
     ) {
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
+    const receivingFacts =
+      'actorName' in command
+        ? yield* receivingActorFacts({
+            actor,
+            fromVersion: command.actorVersion,
+            original: actorClaims,
+            originalAccess,
+            downFacts: preparedReplayPayload.downFacts,
+          })
+        : { actorClaims: undefined, identity: undefined, access: undefined };
+    if ('actorName' in command && receivingFacts.identity === undefined) {
+      return yield* makeZerospinError('actor-facts-adapter-missing');
+    }
     const payload = yield* decodeAndAdaptPayload(executionContract, {
-      history: payloadHistory(command, actorClaims),
+      identity: receivingFacts.identity,
       command: {
         commandName: command.commandName,
         contractVersion: Math.min(
@@ -129,21 +141,15 @@ export const resolveAggregateExecution = makeFn(
         payload: preparedReplayPayload.adaptedPayload,
       },
     });
-    const receivingFacts =
-      'actorName' in command
-        ? yield* receivingActorFacts({
-            actor,
-            fromVersion: command.actorVersion,
-            original: actorClaims,
-            originalAccess,
-            downFacts: preparedReplayPayload.downFacts,
-            contract: executionContract,
-            payload,
-          })
-        : {
-            actorClaims: undefined,
-            access: undefined,
-          };
+    if (actor && receivingFacts.actorClaims) {
+      yield* validateIdentityPayload({
+        actor,
+        contract: executionContract,
+        claims: receivingFacts.actorClaims,
+        payload,
+        requireBindings: false,
+      });
+    }
     return {
       executionContract,
       ...receivingFacts,

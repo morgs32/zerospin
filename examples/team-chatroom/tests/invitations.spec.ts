@@ -40,7 +40,6 @@ const admin = {
   claims: {
     aggregateId: 'red',
     identity: { userId: 'alice' },
-    claims: {},
     projection: { userId: 'alice' },
     identityBindings: teamV2.actors.admin.identityBindings,
   },
@@ -54,7 +53,7 @@ const account = {
   actorName: 'account',
   actorVersion: 1,
   contractVersion: 1,
-  claims: { identity: { userId: 'bob' }, claims: {} },
+  claims: { identity: { userId: 'bob' } },
   nodeId: 'node_bob',
   sessionId: 'sesn_bob',
   sessionName: 'users',
@@ -107,7 +106,6 @@ const bobInvitee = {
   claims: {
     aggregateId: team.aggregateId,
     identity: { userId: 'bob' },
-    claims: {},
     projection: {},
     identityBindings: teamV2.actors.invitee.identityBindings,
   },
@@ -435,7 +433,7 @@ it.effect(
       yield* push({
         ...refresh,
         id: 'cmd_previous',
-        claims: { identity: { userId: 'sam' }, claims: {} },
+        claims: { identity: { userId: 'sam' } },
         nodeId: 'node_sam',
         sessionId: 'sesn_sam',
         payload: { userId: 'sam' },

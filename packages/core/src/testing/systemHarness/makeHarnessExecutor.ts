@@ -17,6 +17,7 @@ import {
   requireUnexpired,
 } from '../../actor/authorizeActor.ts';
 import { runOwnerEvaluatedCommandHook } from '../../commandSchedule/runOwnerEvaluatedCommandHook.ts';
+import { AdapterRefused } from '../../contracts/AdapterRefused.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import { applyAdmittedSubscriptionTx } from '../../contracts/applyAdmittedSubscriptionTx.ts';
 import {
@@ -29,7 +30,6 @@ import type {
   EncodedServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
-import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodePayload } from '../../contracts/encodePayload.ts';
 import type { IEvaluatedAggregateOperation } from '../../contracts/evaluatedAggregateCommand.ts';
 import { buildExternalContinuation } from '../../contracts/externalExecution/buildExternalContinuation.ts';
@@ -224,7 +224,7 @@ export function makeHarnessExecutor(props: {
         admitted: history[cursor]!,
       }).pipe(
         Effect.mapError(error =>
-          error === DownAdapterRefused
+          error === AdapterRefused
             ? makeZerospinError('contract-down-adapter-refused')
             : error,
         ),
@@ -371,14 +371,13 @@ export function makeHarnessExecutor(props: {
 
   const executeAtStore = Effect.fn('systemHarness.execute')(function* (props: {
     store: IHarnessOwnerStore;
-    command: ISystemHarnessCommand;
     encoded: IEncodedHarnessCommand;
     principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     access: Effect.Effect<IActorAccess, IAnyError> | undefined;
   }) {
-    const { store, command, encoded, principal, access } = props;
-    const { contract } = principal;
-    const key = commandKey(store, command.id);
+    const { store, encoded, principal, access } = props;
+    const { actor, claims, contract } = principal;
+    const key = commandKey(store, encoded.id);
     const previous = yield* lookupExecution(store, encoded);
 
     if (previous !== undefined) {
@@ -400,7 +399,6 @@ export function makeHarnessExecutor(props: {
       return previous;
     }
     yield* applyPendingSubscriptions(store);
-    yield* countExecution(command.commandName);
     // Under the store permit, a denial finalizes this original without running
     // its program. An unavailable policy leaves no outcome and can be retried.
     const actorAccess = access && (yield* access);
@@ -408,6 +406,32 @@ export function makeHarnessExecutor(props: {
       actorAccess?._tag === 'ActorAccessDenied'
         ? makeZerospinError('actor-access-denied')
         : undefined;
+    const command = denied
+      ? encoded
+      : {
+          ...encoded,
+          payload: yield* decodeAndAdaptPayload(contract, {
+            command: encoded,
+            identity: claims?.identity,
+          }).pipe(
+            Effect.mapError(error =>
+              error === AdapterRefused
+                ? makeZerospinError('contract-down-adapter-refused')
+                : error,
+            ),
+          ),
+        };
+    if (!denied && actor && claims) {
+      yield* validateIdentityPayload({
+        actor,
+        contract,
+        claims,
+        payload: command.payload,
+        requireBindings:
+          command.origin === 'session' && actor.kind === 'aggregate',
+      });
+    }
+    yield* countExecution(encoded.commandName);
     const sourceIndex = (indexByChain.get(store.chainAddress) ?? 0) + 1;
     const finalize = makeTx('systemHarness.finalize')(function* (tx: ITx) {
       const exit = denied
@@ -576,32 +600,12 @@ export function makeHarnessExecutor(props: {
       principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     }) {
       const { store, encoded, source, principal } = props;
-      const { actor, claims, contract } = principal;
-      const command = {
-        ...encoded,
-        payload: yield* decodeAndAdaptPayload(contract, {
-          command: encoded,
-        }).pipe(
-          Effect.mapError(error =>
-            error === DownAdapterRefused
-              ? makeZerospinError('contract-down-adapter-refused')
-              : error,
-          ),
-        ),
-      };
+      const { actor, claims } = principal;
       let access: Effect.Effect<IActorAccess, IAnyError> | undefined;
       if (actor?.authentication) {
         if (!claims) {
           return yield* makeZerospinError('command-claims-unsupported');
         }
-        yield* validateIdentityPayload({
-          actor,
-          contract,
-          claims,
-          payload: command.payload,
-          requireBindings:
-            command.origin === 'session' && actor.kind === 'aggregate',
-        });
         const policy = {
           readAggregateApi,
           db: store.db,
@@ -627,7 +631,7 @@ export function makeHarnessExecutor(props: {
         }
         // A raw push still needs admission. An opened Session already checked
         // access before assigning pushIndex, and a retry has its own outcome.
-        if (source === 'push' && !cache.has(commandKey(store, command.id))) {
+        if (source === 'push' && !cache.has(commandKey(store, encoded.id))) {
           yield* requireUnexpired(claims);
           if ((yield* access)._tag === 'ActorAccessDenied') {
             return yield* makeZerospinError('session-access-revoked');
@@ -642,7 +646,6 @@ export function makeHarnessExecutor(props: {
         Effect.uninterruptibleMask(restore =>
           executeAtStore({
             store,
-            command,
             encoded,
             principal,
             access: access && restore(access),

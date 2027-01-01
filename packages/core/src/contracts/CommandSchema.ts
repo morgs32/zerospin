@@ -72,7 +72,6 @@ export const ActorCommandSchema = Schema.Struct({
 });
 export const ActorFactsSchema = Schema.Struct({
   identity: encodedFacts,
-  claims: encodedFacts,
   expiresAt: Schema.optionalKey(Schema.Finite),
 });
 const DirectActorCommandSchema = Schema.Struct({

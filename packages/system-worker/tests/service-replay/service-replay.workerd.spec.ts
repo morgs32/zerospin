@@ -348,7 +348,7 @@ historical(
       ['rsv_remote', 'remote'],
       ['rsv_clerk', null],
     ] as const) {
-      const claims = { identity: { selectionId: reservationId }, claims: {} };
+      const claims = { identity: { selectionId: reservationId } };
       const admitted = await Effect.runPromise(
         readRpcEnvelope(
           await source.admitDirectCommand({
@@ -434,7 +434,7 @@ it('replays private Actor access and a recorded denial from the pinned older Ser
             origin: 'direct',
             actorName: 'bookingClerk',
             actorVersion: 1,
-            claims: { identity: { reservationId }, claims: {} },
+            claims: { identity: { reservationId } },
             commandName: 'bookClerkReservation',
             contractVersion: 1,
             serviceName: serviceKey.serviceName,
@@ -518,7 +518,7 @@ it('replays private Actor access and a recorded denial from the pinned older Ser
 const actor = {
   actorName: 'operator',
   actorVersion: 1,
-  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+  claims: { identity: { userId: 'one' } },
   nodeId: 'node_original',
   sessionName: 'operator',
   sessionId: 'sesn_original',
@@ -1254,7 +1254,19 @@ historical.each([
     { ...actor, commandName: 'recordReservationObservation' },
     'command-admission-grant-invalid',
   ],
-  ['Actor claims', { ...actor, claims: {} }, 'service-command-claims-invalid'],
+  [
+    'missing Actor identity',
+    { ...actor, claims: {} },
+    'service-command-claims-invalid',
+  ],
+  [
+    'authored Actor claims',
+    {
+      ...actor,
+      claims: { ...actor.claims, claims: { department: 'billing' } },
+    },
+    'service-command-claims-invalid',
+  ],
   ['payload', { payload: '{' }, 'decode-command-payload-failed'],
 ] as const)('refuses an invalid replay source: %s', (_, change, code) => {
   const prepared = prepareServiceReplaySource(historicalReservationsV1, {
@@ -1280,7 +1292,8 @@ const employee = {
   origin: 'direct',
   actorName: 'employee',
   actorVersion: 1,
-  claims: actor.claims,
+  // The verified credential was valid at execution and expired before replay.
+  claims: { ...actor.claims, expiresAt: 2_000 },
 } as const;
 
 const preferenceSystem = makeSystem({
@@ -1398,7 +1411,6 @@ historical(
       },
       claims: {
         identity: { employeeId: 'one', organizationId: 'rsv_red' },
-        claims: { team: 'billing', name: 'Alice' },
       },
       commandName: 'preferences',
       payload: JSON.stringify({

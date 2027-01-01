@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect';
 
 import { savePositionV1 } from './contracts/savePositionV1';
 import { game } from './gameV1';
-import { aggregateGameId, human } from './humanActorV1';
+import { aggregateGameId, gameIdFromAddress, human } from './humanActorV1';
 import { savedPositionV1 } from './savedPositionV1';
 
 const db = makeQueryDbVersion({
@@ -27,8 +27,8 @@ export const humanV2 = upgradeActor({
   },
   contracts: { savePosition: savePositionV1 },
   guards: {
-    savePosition: ({ claims, payload }) =>
-      claims.instanceId !== payload.gameId
+    savePosition: ({ aggregateId, payload }) =>
+      gameIdFromAddress(aggregateId) !== payload.gameId
         ? Effect.fail(makeZerospinError('game-unavailable'))
         : Effect.void,
   },

@@ -412,7 +412,7 @@ describe('Users directory history', () => {
               origin: 'direct',
               actorName: 'directoryReader',
               actorVersion: 1,
-              claims: { identity: { userId: 'bob' }, claims: {} },
+              claims: { identity: { userId: 'bob' } },
               commandName: 'observeInvitation',
               contractVersion: 1,
               payload: '{"observationId":"ivo_bob"}',

@@ -231,7 +231,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     actorName: 'admin',
     actorVersion: 1,
     contractVersion: 1,
-    claims: { identity: { userId }, claims: {} },
+    claims: { identity: { userId } },
   } as const;
   const invitation = { invitationId: 'inv_acme', requestedByUserId: userId };
   const offered = await teamChain.executeDirectCommand({

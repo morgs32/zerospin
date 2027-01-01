@@ -88,7 +88,14 @@ export const executeStandaloneCommand = makeFn(
   ) {
     return yield* makeZerospinError('standalone-contract-invalid');
   }
-  Schema.decodeUnknownSync(sessionDefinition.claimsSchema)(command.claims);
+  const claims = Schema.decodeUnknownSync(sessionDefinition.claimsSchema)(
+    command.claims,
+    { onExcessProperty: 'error' },
+  );
+  const { identity } = claims;
+  if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
+    return yield* makeZerospinError('session-identity-binding-invalid');
+  }
   const startedAt = new Date();
 
   // 2 — Multiple operations on one resource produce one final row or deletion.
@@ -96,10 +103,14 @@ export const executeStandaloneCommand = makeFn(
   const execution = Effect.gen(function* () {
     const { operations, result } = yield* withContractReads(readDb =>
       Effect.gen(function* () {
-        const payload = yield* decodeAndAdaptPayload(contract, { command });
+        const payload = yield* decodeAndAdaptPayload(contract, {
+          command,
+          identity,
+        });
         const prepared = yield* prepareAggregateInvocation({
           contract,
           command: { ...command, payload },
+          identity,
         });
         const made = yield* evaluatePreparedContract(prepared, readDb);
         const result = yield* encodeContractResult(contract, made.result);

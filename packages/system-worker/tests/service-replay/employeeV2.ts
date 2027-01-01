@@ -17,13 +17,6 @@ export const employeeV2 = upgradeActor({
   authentication: {
     identity: employee,
     credentialsSchema: Schema.String,
-    claimsSchema: Schema.Struct({
-      team: Schema.String,
-      name: Schema.String,
-    }).check(
-      Schema.makeFilter(({ name }) => name.length > 0),
-      Schema.makeFilter(({ team }) => team.length > 0),
-    ),
     authenticate,
   },
   accessSchema: Schema.Struct({
@@ -36,12 +29,10 @@ export const employeeV2 = upgradeActor({
       employeeId: userId,
       organizationId: Unrecorded,
     }),
-    claims: ({ department }) => ({ team: department, name: Unrecorded }),
     access: ({ department }) => ({ team: department, name: Unrecorded }),
   },
   down: {
     identity: ({ employeeId }) => ({ userId: employeeId }),
-    claims: ({ team }) => ({ department: team }),
     access: ({ team }) => ({ department: team }),
   },
   selections: {

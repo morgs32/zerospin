@@ -617,7 +617,7 @@ describe('Actor Release specs', () => {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema,
       authenticate: props => {
-        return Effect.succeed({ identity: props.credentials, claims: {} });
+        return Effect.succeed({ identity: props.credentials });
       },
     } satisfies IAggregateAuthentication<typeof credentialsSchema>;
     const authorize = () => Effect.void;
@@ -712,7 +712,6 @@ describe('Actor Release specs', () => {
         authenticate: () =>
           Effect.succeed({
             identity: { userId: 'reader' },
-            claims: { department: 'sales' },
           }),
       },
       contracts: operator.contracts,
@@ -1192,7 +1191,6 @@ function recordReceipt(
 }
 
 function receiptHistory() {
-  const claims = Schema.Struct({ userId: Schema.String });
   const v1 = makeContract({
     definition: defineServiceContract('recordReceipt'),
     version: 1,
@@ -1205,7 +1203,7 @@ function receiptHistory() {
     from: v1,
     version: 2,
     payload: { value: primitives.text() },
-    up: ({ payload }) => Effect.succeed({ value: String(payload.value) }),
+    up: ({ payload }) => ({ value: String(payload.value) }),
     program: ({ operations, payload }) =>
       recordReceipt(payload.value, operations),
   });
@@ -1220,11 +1218,9 @@ function receiptHistory() {
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('reader'),
-      claimsSchema: claims,
       authenticate: () =>
         Effect.succeed({
           identity: { userId: 'reader' },
-          claims: { userId: 'reader' },
         }),
     },
     selections: { receipt: db.findMany(receiptV1) },

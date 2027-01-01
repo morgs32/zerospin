@@ -18,7 +18,7 @@ const submission = {
   serviceName: 'receipts',
   actorName: 'member',
   actorVersion: 1,
-  claims: {},
+  claims: { identity: { userId: 'member' } },
   sessionName: 'chat',
   contractVersion: 1,
   payload: {},

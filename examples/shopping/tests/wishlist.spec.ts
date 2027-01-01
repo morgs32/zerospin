@@ -72,8 +72,8 @@ it('keeps Wishlist executable after grant withdrawal until the release ends supp
     from: addToWishlistV1,
     version: 2,
     payload: { product: null, item: sdk.primitives.text() },
-    up: ({ payload }) => Effect.succeed({ item: payload.product }),
-    down: ({ payload }) => Effect.succeed({ product: payload.item }),
+    up: ({ payload }) => ({ item: payload.product }),
+    down: ({ payload }) => ({ product: payload.item }),
     program: ({ payload, operations }) =>
       operations.add({
         resourceId: sdk.prefixId(wishlistV1, payload.item),

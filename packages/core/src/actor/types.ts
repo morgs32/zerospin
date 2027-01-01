@@ -26,7 +26,7 @@ import type {
 } from '../identity/actorClaimsSchema.ts';
 import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type { IAuthentication, IClaimsSchema } from '../identity/types.ts';
+import type { IAuthentication } from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
   ICapturedSelections,
@@ -64,22 +64,19 @@ type IPolicyInputs<
   K,
   MODELS extends IAnyModels,
   IDENTITY extends IIdentityShape,
-  CLAIMS,
 > = IAddress<K> & {
   identity: IInferDecodedRow<IDENTITY>;
-  claims: CLAIMS;
   db: IContractReadDb<MODELS>;
 };
 export type IAuthorization<
   K,
   MODELS extends IAnyModels,
   IDENTITY extends IIdentityShape,
-  CLAIMS,
   ACCESS,
   R,
   DEPENDENCIES extends IAggregateApiDependencies = {},
 > = (
-  props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS> & {
+  props: IPolicyInputs<K, MODELS, IDENTITY> & {
     aggregateApis: IBoundAggregateApis<DEPENDENCIES>;
   },
 ) => Effect.Effect<ACCESS, IAnyError | ActorAccessDenied, R>;
@@ -100,11 +97,10 @@ export type IInitialization<
   K,
   MODELS extends IAnyModels,
   IDENTITY extends IIdentityShape,
-  CLAIMS,
 > = {
   readonly command: IActorContracts<K>[string];
   readonly payload: (
-    props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS>,
+    props: IPolicyInputs<K, MODELS, IDENTITY>,
   ) => Effect.Effect<unknown, IAnyError>;
 };
 
@@ -120,7 +116,6 @@ export type IActorRelease<
   GUARDS extends Readonly<Record<string, unknown>>,
   CREDENTIALS extends Schema.Codec<unknown, unknown>,
   IDENTITY extends IIdentityShape,
-  EXTRA extends IClaimsSchema,
   ACCESS extends IAccessSchema | undefined,
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
@@ -152,19 +147,17 @@ export type IActorRelease<
         readonly authentication: IAuthentication<
           IAddress<K>,
           CREDENTIALS,
-          EXTRA,
           IDENTITY
         >;
         readonly claimsSchema: K extends 'aggregate'
-          ? ReturnType<typeof aggregateIdentityClaims<IDENTITY, EXTRA>>
-          : ReturnType<typeof actorIdentityClaims<IDENTITY, EXTRA>>;
+          ? ReturnType<typeof aggregateIdentityClaims<IDENTITY>>
+          : ReturnType<typeof actorIdentityClaims<IDENTITY>>;
         readonly identityBindings: IIdentityBindings;
         readonly accessSchema: ACCESS;
         readonly authorize: IAuthorization<
           K,
           Omit<DB['models'], keyof OWNED>,
           IDENTITY,
-          EXTRA['Type'],
           IAccessFacts<ACCESS>,
           R,
           DEPENDENCIES
@@ -177,8 +170,7 @@ export type IActorRelease<
               readonly initialize?: IInitialization<
                 K,
                 Omit<DB['models'], keyof OWNED>,
-                IDENTITY,
-                EXTRA['Type']
+                IDENTITY
               >;
             }
           : undefined;
@@ -211,10 +203,11 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,
-    IClaimsSchema,
     IIdentityShape
   >;
-  readonly claimsSchema?: IClaimsSchema;
+  readonly claimsSchema?:
+    | ReturnType<typeof actorIdentityClaims>
+    | ReturnType<typeof aggregateIdentityClaims>;
   readonly identityBindings?: IIdentityBindings;
   readonly session?:
     | {

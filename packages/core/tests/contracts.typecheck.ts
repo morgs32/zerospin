@@ -14,6 +14,7 @@ import type {
   IAggregateCommandSession,
   IAggregateSession,
 } from '@zerospin/core/aggregateSession/types';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type {
   ActorCommandSchema,
@@ -236,7 +237,7 @@ export function actorGrantExamples() {
       identity,
       credentialsSchema: Schema.String,
       authenticate: ({ credentials }) =>
-        Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+        Effect.succeed({ identity: { userId: credentials } }),
     },
     accessSchema: Schema.Struct({ role: Schema.String }),
     authorize: ({ identity }) => Effect.succeed({ role: identity.userId }),
@@ -292,22 +293,17 @@ export function actorGrantExamples() {
   upgradeContract({
     from: post,
     version: 4,
-    up: ({ payload, history }) =>
-      Effect.gen(function* () {
-        const facts = history
-          ? yield* history.facts({
-              identity,
-              claimsSchema: Schema.Struct({ role: Schema.String }),
-            })
-          : undefined;
-        if (facts) {
-          assert<Equals<typeof facts.identity.userId, string>>();
-          assert<Equals<typeof facts.claims.role, string>>();
-          // @ts-expect-error No credentials are available from historical facts.
-          void facts.credentials;
-        }
-        return payload;
-      }),
+    up: props => {
+      const { payload } = props;
+      if (props.identity !== undefined) {
+        assert<
+          Equals<typeof props.identity, Readonly<Record<string, unknown>>>
+        >();
+      }
+      // @ts-expect-error Payload adapters receive no historical credential access.
+      void props.history;
+      return payload;
+    },
   });
   upgradeActor({
     from: member,
@@ -542,20 +538,20 @@ export function serviceActorAuthorizationExamples() {
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Struct({ token: Schema.String }),
-      claimsSchema: Schema.Struct({ department: Schema.String }),
       authenticate: ({ credentials }) => {
         assert<Equals<typeof credentials.token, string>>();
         return Effect.succeed({
           identity: { userId: 'reader' },
-          claims: { department: 'books' },
         });
       },
     },
     contracts: { read },
     selections: {},
-    authorize: ({ db, identity, claims }) => {
+    authorize: props => {
+      const { db, identity } = props;
       assert<Equals<typeof identity.userId, string>>();
-      assert<Equals<typeof claims.department, string>>();
+      // @ts-expect-error Actor authorization receives verified identity.
+      void props.claims;
       // @ts-expect-error The Actor only declares cartItem.
       db.findMany(models.cart);
       return Effect.void;
@@ -569,7 +565,6 @@ export function serviceActorAuthorizationExamples() {
     },
   });
   assert<Equals<typeof actor.claimsSchema.Type.identity.userId, string>>();
-  assert<Equals<typeof actor.claimsSchema.Type.claims.department, string>>();
   upgradeActor({
     from: actor,
     up: {
@@ -592,8 +587,7 @@ export function serviceActorAuthorizationExamples() {
     }),
     up: { access: () => ({ canRead: Unrecorded }) as const },
     authorize: props => {
-      const { claims } = props;
-      return Effect.succeed({ canRead: claims.department === 'books' });
+      return Effect.succeed({ canRead: props.identity.userId === 'reader' });
     },
     guards: {
       read: props => {
@@ -630,8 +624,7 @@ export function serviceActorAuthorizationExamples() {
   const serviceWithoutUser = () => Effect.succeed({ department: 'books' });
   // @ts-expect-error Every connected Service Actor authenticates a user.
   serviceWithoutUser satisfies typeof actor.authentication.authenticate;
-  const aggregateWithoutOwner = () =>
-    Effect.succeed({ identity: {}, claims: {} });
+  const aggregateWithoutOwner = () => Effect.succeed({ identity: {} });
   // @ts-expect-error Aggregate authentication must supply the declared identity.
   aggregateWithoutOwner satisfies typeof userAggregateReleaseV1.actors.user.authentication.authenticate;
   // @ts-expect-error A Service guard can only name a granted command.
@@ -653,10 +646,15 @@ export function serviceActorAuthorizationExamples() {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,
       authenticate: ({ credentials }) =>
-        Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+        Effect.succeed({ identity: { userId: credentials } }),
     },
   });
-  assert<Equals<keyof typeof changedLogin.claimsSchema.Type.claims, never>>();
+  assert<
+    Equals<
+      keyof typeof changedLogin.claimsSchema.Type,
+      'identity' | 'expiresAt'
+    >
+  >();
   const service = defineService({ name: 'library' });
   const layer = Layer.succeed(ReleasePolicy, true);
   makeService({
@@ -1235,7 +1233,6 @@ export function flatCommandVariantExamples(
     origin: 'session' as const,
     actorName: 'web',
     actorVersion: 1,
-    claims: {},
   };
   // @ts-expect-error External requests cannot be invoked as ordinary commands.
   'external' satisfies IAggregateCommand['origin'];
@@ -1359,6 +1356,38 @@ export function compatibleAggregateCommandSessionExamples(
   };
 }
 
+export function payloadAdapterSignatures() {
+  const from = makeContract({
+    definition: defineServiceContract('measure'),
+    version: 1,
+    payload: { count: primitives.number() },
+  });
+  const payload = { count: primitives.text() };
+  const down = (): typeof AdapterRefused => AdapterRefused;
+
+  // @ts-expect-error The original numeric count cannot serve as a string without an up adapter.
+  upgradeContract({ from, version: 2, payload, down });
+
+  upgradeContract({
+    from,
+    version: 2,
+    payload,
+    down,
+    // @ts-expect-error The receiving payload declares only count.
+    up: ({ payload: source }) => ({
+      count: String(source.count),
+      surplus: true,
+    }),
+  });
+  upgradeContract({
+    from,
+    version: 2,
+    payload,
+    down,
+    up: ({ payload: source }) => ({ count: String(source.count) }),
+  });
+}
+
 export function knownCommandInference(command: IServiceCommand) {
   const original = makeContract({
     definition: defineServiceContract('inference'),
@@ -1369,7 +1398,8 @@ export function knownCommandInference(command: IServiceCommand) {
     from: original,
     version: 2,
     payload: { count: primitives.number() },
-    up: ({ payload }) => Effect.succeed({ ...payload, count: 1 }),
+    up: ({ payload }) => ({ ...payload, count: 1 }),
+    down: ({ payload }) => ({ name: payload.name }),
   });
   type IInputs = IInferContractCommands<typeof upgraded>;
   type IV1 = IInferCommandPayload<typeof original.payload>;
@@ -1629,7 +1659,13 @@ export function inheritedCallbackSignatures() {
         attributes: { deliveryState: 'failed' },
       }),
   });
-  upgradeContract({ from: service, version: 2, payload: { comment: null } });
+  upgradeContract({
+    from: service,
+    version: 2,
+    payload: { comment: null },
+    up: ({ payload }) => ({ receiptId: payload.receiptId }),
+    down: ({ payload }) => ({ ...payload, comment: '' }),
+  });
   // @ts-expect-error The program still requires update.
   upgradeContract({ from: service, version: 2, operations: { update: null } });
 

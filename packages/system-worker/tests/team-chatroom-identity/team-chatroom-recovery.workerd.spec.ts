@@ -99,7 +99,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
           origin: 'direct',
           actorName: 'member',
           actorVersion: 2,
-          claims: { identity: { userId: 'user_alice' }, claims: {} },
+          claims: { identity: { userId: 'user_alice' } },
           commandName: 'sendMessage',
           contractVersion: 2,
           aggregateIndex: 2,

@@ -43,7 +43,7 @@ const binding = {
   sessionName: 'operator',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+  claims: { identity: { userId: 'one' } },
 };
 const operator = {
   ...binding,
@@ -238,7 +238,7 @@ describe('ServiceChain admission', () => {
         actorName: 'author',
         actorVersion: 1,
         serviceVersion: 1,
-        claims: { identity: { userId: 'one' }, claims: {} },
+        claims: { identity: { userId: 'one' } },
       };
       const node = { nodeId: 'node_author', sessionName: 'author' };
       if (origin === 'session') {
@@ -581,7 +581,7 @@ describe('ServiceChain admission', () => {
       .toBe(3);
     const renewed = {
       ...second,
-      claims: { ...binding.claims, claims: { department: 'other' } },
+      claims: { ...binding.claims, expiresAt: Date.UTC(2100, 0, 1) },
     };
     expect(
       (await chain.admitFromServiceNode({ commands: [first, renewed, other] }))

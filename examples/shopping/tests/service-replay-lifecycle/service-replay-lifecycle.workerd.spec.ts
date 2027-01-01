@@ -61,7 +61,7 @@ it('preserves one ordinary Service Actor command across original recovery and re
   const guard = vi.spyOn(bookingClerkV1.guards, 'bookClerkReservation');
   const authorize = vi.spyOn(bookingClerkV1, 'authorize');
   const reservationId = 'rsv_legacy';
-  const claims = { identity: { reservationId }, claims: {} };
+  const claims = { identity: { reservationId } };
   const payload = JSON.stringify({ reservationId, holdMillis: 7 });
 
   // Drop the addressed Repo's execution reply after committing this command.

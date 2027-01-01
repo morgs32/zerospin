@@ -11,7 +11,6 @@ export const memberV2 = upgradeActor({
   authentication: {
     identity: chatIdentity,
     credentialsSchema: Schema.String,
-    claimsSchema: Schema.Struct({ badge: Schema.String }),
     authenticate,
   },
   accessSchema: Schema.Struct({
@@ -40,7 +39,6 @@ export const memberV2 = upgradeActor({
             : 'staff',
       };
     },
-    claims: ({ role }) => ({ badge: role === 'guest' ? Unrecorded : role }),
     access: ({ permission, note }) =>
       ({
         role: permission,
@@ -49,16 +47,17 @@ export const memberV2 = upgradeActor({
       }) as const,
   },
   down: {
-    identity: ({ userId }) => ({ accountId: userId }),
-    claims: ({ badge }) => ({ role: badge === 'unknown' ? Unrecorded : badge }),
+    identity: ({ userId }) => ({
+      accountId: userId === 'unrecorded' ? Unrecorded : userId,
+    }),
     access: ({ role, note }) => ({ permission: role, note }),
   },
   contracts: { sendMessage: sendMessageV2 },
   guards: {
-    sendMessage: ({ claims, access }) =>
+    sendMessage: ({ access }) =>
       Effect.gen(function* () {
         const { department } = access;
-        if (claims.badge !== 'writer' || (yield* access.note) !== null) {
+        if ((yield* access.note) !== null) {
           return yield* Effect.die('wrong adapted facts');
         }
         if ((yield* access.role) !== 'writer') yield* department;

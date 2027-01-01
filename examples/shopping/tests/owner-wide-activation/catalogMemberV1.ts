@@ -46,7 +46,6 @@ export const catalogMemberV1 = makeActor({
     authenticate: ({ credentials }) =>
       Effect.succeed({
         identity: { userId: 'same-account', region: credentials.region },
-        claims: {},
       }),
   },
   accessSchema: Schema.Struct({ region: Schema.String }),

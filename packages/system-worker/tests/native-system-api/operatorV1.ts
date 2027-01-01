@@ -25,7 +25,6 @@ export const operatorV1 = makeActor({
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ passcode: Schema.NumberFromString }),
-    claimsSchema: Schema.Struct({ department: Schema.String }),
     authenticate: ({ credentials }) =>
       [2468, 2469, 2470].includes(credentials.passcode)
         ? Effect.succeed({
@@ -37,7 +36,6 @@ export const operatorV1 = makeActor({
                     ? 'carol'
                     : 'service reader',
             },
-            claims: { department: 'finance' },
           })
         : Effect.fail(makeZerospinError('fixture-passcode-invalid')),
   },
@@ -46,8 +44,8 @@ export const operatorV1 = makeActor({
     createReservation,
   },
   guards: {
-    createReservation: ({ claims }) =>
-      claims.department === 'audit'
+    createReservation: ({ identity }) =>
+      identity.userId === 'audit reader'
         ? Effect.fail(makeZerospinError('reservation-read-only'))
         : Effect.void,
   },

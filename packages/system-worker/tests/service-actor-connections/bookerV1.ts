@@ -20,9 +20,8 @@ export const bookerV1 = makeActor({
   authentication: {
     identity: makeIdentity({ reservationId: primitives.text() }),
     credentialsSchema: Schema.String,
-    claimsSchema: Schema.Struct({}),
     authenticate: ({ credentials }) =>
-      Effect.succeed({ identity: { reservationId: credentials }, claims: {} }),
+      Effect.succeed({ identity: { reservationId: credentials } }),
   },
   exposedModels: { reservation: reservationV1 },
   session: {},

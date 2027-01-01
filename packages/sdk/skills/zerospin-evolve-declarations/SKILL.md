@@ -48,12 +48,14 @@ changing `system.ts`.
    Omitted `up` passes the decoded payload through with destination validation;
    supply it for a real transformation or custom error mapping. A stricter
    validator can reject retained history without changing its stored bytes.
-   Shared guards and programs receive the adapted `payload`. To recover a
-   protected value from the original verified facts, use an ordinary payload
-   adapter with `{ payload, history }`. Actor adapters evolve identity and
-   claims together. A mismatch between the adapted binding and identity stops replay.
-   `down` remains explicit when reverse adaptation is needed. An ordinary `down` can return `DownAdapterRefused` from the SDK for
-   valid input the older contract cannot represent. After validating the source
+   Shared guards and programs receive the adapted `payload`. Use a pure
+   synchronous payload adapter with `{ payload, identity }` for an Actor
+   invocation and `{ payload }` for a trusted invocation. The Actor’s
+   receiving identity and retained private access evolve independently.
+   The framework checks that protected fields match the receiving identity.
+   Provide `down` explicitly when reverse adaptation is needed. Either
+   direction can return `AdapterRefused` from the SDK for valid input
+   outside the receiving contract’s supported range. After validating the source
    command, replay records a release-local unsupported outcome and advances.
    Missing adapters, callback failures, and invalid results still stop replay.
    Adapters belong to their version edge and are not inherited. When an upgrade replaces a declared read model, update any inherited guard or

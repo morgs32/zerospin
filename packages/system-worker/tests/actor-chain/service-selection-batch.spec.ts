@@ -44,9 +44,7 @@ const viewer = makeActor({
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Literal('member'),
-    claimsSchema: Schema.Struct({}),
-    authenticate: () =>
-      Effect.succeed({ identity: { userId: 'one' }, claims: {} }),
+    authenticate: () => Effect.succeed({ identity: { userId: 'one' } }),
   },
   exposedModels: models,
   selections: {
@@ -89,7 +87,7 @@ const system = makeSystem({
     [address.serviceName]: { releases: { 1: service }, scheduleDispatcher: 1 },
   },
 });
-const claims = { identity: key.identity, claims: {} };
+const claims = { identity: key.identity };
 const serviceSessionLock = makeServiceSessionLock({
   ...address,
   kind: 'service',

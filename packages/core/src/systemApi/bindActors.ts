@@ -34,7 +34,6 @@ type IFacts<ACTOR extends IActor> = Effect.Success<
 >;
 type IAssertedFacts<ACTOR extends IActor> = {
   identity: IExactInput<IFacts<ACTOR>['identity']>;
-  claims: IExactInput<IFacts<ACTOR>['claims']>;
   expiresAt?: number;
 };
 type IInvocableActorNames<ACTORS extends IActors> = {

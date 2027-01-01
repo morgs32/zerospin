@@ -65,9 +65,7 @@ export type IOpenHarnessAggregateSessionProps<
 > = {
   definition: D;
   aggregateId: string;
-  claims: NoInfer<D['claimsSchema']['Type']> & {
-    claims: Readonly<Record<string, unknown>>;
-  };
+  claims: NoInfer<D['claimsSchema']['Type']>;
 };
 
 function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
@@ -240,7 +238,6 @@ export const openHarnessAggregateSession = Effect.fn(
             serviceModels: resolveModels(release).serviceModels,
           }),
           identity: actorClaims.identity,
-          claims: actorClaims.claims,
         }),
       ),
     });

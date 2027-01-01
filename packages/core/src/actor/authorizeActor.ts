@@ -82,7 +82,6 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     authorize({
       ...(aggregateId === undefined ? {} : { aggregateId }),
       identity: facts.identity,
-      claims: facts.claims,
       db: authorizationDb(props),
       aggregateApis: bindAggregateApiReads(
         actor.aggregateApis ?? {},

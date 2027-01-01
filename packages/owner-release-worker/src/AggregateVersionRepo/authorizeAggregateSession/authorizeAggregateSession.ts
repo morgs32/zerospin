@@ -138,7 +138,6 @@ export const authorizeAggregateSession = Effect.fn(
         initialize.payload({
           aggregateId,
           identity: claims.identity,
-          claims: claims.claims,
           db: makeContractReadDb({
             db,
             models: actorOwnerModels(actor),

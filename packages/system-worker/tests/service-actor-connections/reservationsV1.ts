@@ -32,11 +32,9 @@ const socketBatchViewer = makeActor({
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.String,
-    claimsSchema: Schema.Struct({ role: Schema.String }),
     authenticate: ({ credentials }) =>
       Effect.succeed({
         identity: { userId: credentials },
-        claims: { role: 'reader' },
       }),
   },
   session: {},

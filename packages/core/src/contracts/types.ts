@@ -37,7 +37,7 @@ import type {
 import type { ContractSpecSchema } from './ContractSpecSchema.ts';
 import type { ICreateOperation } from './createOperation.ts';
 import type { IDeleteOperation } from './deleteOperation.ts';
-import type { DownAdapterRefused } from './DownAdapterRefused.ts';
+import type { AdapterRefused } from './AdapterRefused.ts';
 import type { IExternalContractDefinition } from './externalContract.ts';
 import type { IFailureJson, IFailures, IFailureType } from './failures.ts';
 import type { IContractReadDb } from './make/makeContractReadDb.ts';
@@ -48,7 +48,6 @@ import type {
   IRecordingOperations,
   IProgramServices,
 } from './operationDefinition.ts';
-import type { IPayloadHistory } from './payloadHistory.ts';
 import type {
   IProjectedReadModels,
   IReadModels,
@@ -123,6 +122,11 @@ export type IOperationArraySchema = Schema.Codec<
 >;
 /** Discriminated domain values; framework failures use their own reserved tag. */
 export type IBusinessFailure = IScopedError;
+export type IPayloadAdapterInput<PAYLOAD> = Readonly<{
+  payload: PAYLOAD;
+  identity?: Readonly<Record<string, unknown>>;
+}>;
+
 export type IContractFailure = IAnyError | IBusinessFailure;
 export type IInferFailure<
   CONTRACT extends IContractRelease,
@@ -347,16 +351,10 @@ export interface IContractRelease<
     | undefined;
   readonly next: IContractRelease | undefined;
   readonly up:
-    | ((props: {
-        payload: unknown;
-        history: IPayloadHistory | undefined;
-      }) => Effect.Effect<unknown, IAnyError>)
+    | ((props: IPayloadAdapterInput<unknown>) => unknown)
     | undefined;
   readonly down:
-    | ((props: {
-        payload: unknown;
-        history: IPayloadHistory | undefined;
-      }) => Effect.Effect<unknown, IAnyError>)
+    | ((props: IPayloadAdapterInput<unknown>) => unknown)
     | undefined;
   readonly commandName: COMMAND_NAME;
   readonly knownCommandSchema: Schema.Codec<
@@ -380,7 +378,7 @@ export interface IContractRelease<
         result: RESULT;
       }>,
       | IFrameworkError
-      | typeof DownAdapterRefused
+      | typeof AdapterRefused
       | Extract<IFailureType<FAILURE>, { scope: 'contract' }>
       | Effect.Error<PROGRAM>,
       IProgramServices<PROGRAM> | GUARD_REQUIREMENTS

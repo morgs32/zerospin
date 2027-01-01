@@ -58,7 +58,9 @@ export function replayServiceCommandTx(
     ) {
       return yield* makeZerospinError('pending-command-contract-missing');
     }
-    yield* Schema.decodeUnknownEffect(definition.claimsSchema)(inputClaims);
+    yield* Schema.decodeUnknownEffect(definition.claimsSchema)(inputClaims, {
+        onExcessProperty: 'error',
+      });
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     return yield* replayOptimisticCommandTx({
       tx,

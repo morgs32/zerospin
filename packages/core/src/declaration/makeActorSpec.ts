@@ -91,14 +91,13 @@ export function makeActorSpec(
                 },
         }
       : {}),
-    ...(authentication && actor.claimsSchema
+    ...(authentication
       ? {
           authentication: {
             identity: encodeShape(authentication.identity),
             credentialsJsonSchema: Schema.toJsonSchemaDocument(
               authentication.credentialsSchema,
             ),
-            claimsJsonSchema: Schema.toJsonSchemaDocument(actor.claimsSchema),
           },
         }
       : {}),

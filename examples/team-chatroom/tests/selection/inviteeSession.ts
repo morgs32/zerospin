@@ -20,7 +20,6 @@ export function inviteeSession(aggregateId: string, userId: string) {
     claims: {
       aggregateId,
       identity: { userId },
-      claims: {},
       projection: {},
       identityBindings: teamV2.actors.invitee.identityBindings,
     },

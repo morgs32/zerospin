@@ -1,3 +1,4 @@
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { primitives } from '@zerospin/shapes';
@@ -18,23 +19,20 @@ export const preferencesV2 = upgradeContract({
   payload: { employeeId: employee.employeeId },
   operations: { createReservation: reservationV1.operations.create },
   models: { reservation: { model: reservationV1, fields: ['expiresAt'] } },
-  up: ({ payload, history }) =>
-    Effect.gen(function* () {
-      const facts = history
-        ? yield* history.facts({
-            identity: makeIdentity({ userId: primitives.text() }),
-            claimsSchema: Schema.Struct({ department: Schema.String }),
-          })
-        : undefined;
-      if (!facts) throw new Error('Missing employee');
-      return { ...payload, employeeId: facts.identity.userId };
-    }),
-  down: ({ payload }) =>
-    Effect.succeed({
-      book: payload.book,
-      showReservations: payload.showReservations,
-      showName: payload.showName,
-    }),
+  up: ({ payload, identity }) => {
+    const employeeId = identity?.employeeId;
+    return typeof employeeId === 'string'
+      ? { ...payload, employeeId }
+      : AdapterRefused;
+  },
+  down: ({ payload, identity }) =>
+    identity?.userId === payload.employeeId
+      ? {
+          book: payload.book,
+          showReservations: payload.showReservations,
+          showName: payload.showName,
+        }
+      : AdapterRefused,
   result: Schema.String,
   program: ({ db, payload, operations }) =>
     Effect.gen(function* () {

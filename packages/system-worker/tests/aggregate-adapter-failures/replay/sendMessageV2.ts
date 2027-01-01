@@ -1,3 +1,4 @@
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { primitives } from '@zerospin/shapes';
@@ -14,40 +15,43 @@ export const sendMessageV2 = upgradeContract({
   from: sendMessageV1,
   version: 2,
   payload: {
-    sender: null,
     organizationId: chatIdentity.organizationId,
     senderUserId: chatIdentity.userId,
+    submittedBy: primitives.text({ nullable: true }),
   },
-  up: ({ payload, history }) =>
-    Effect.gen(function* () {
-      const facts = history
-        ? yield* history.facts({
-            identity: makeIdentity({ accountId: primitives.text() }),
-            claimsSchema: Schema.Struct({ role: Schema.String }),
-          })
-        : undefined;
-      return {
-        organizationId: 'staff',
-        senderUserId: facts?.identity.accountId ?? payload.sender,
-      };
-    }),
-  down: ({ payload, history }) =>
-    Effect.gen(function* () {
-      const facts = history
-        ? yield* history.facts({
-            identity: chatIdentity,
-            claimsSchema: Schema.Struct({ badge: Schema.String }),
-          })
-        : undefined;
-      return {
-        sender: facts?.identity.userId ?? payload.senderUserId,
-      };
-    }),
+  up: input => {
+    const { payload, identity } = input;
+    if (identity === undefined && Object.hasOwn(input, 'identity')) {
+      throw new Error('Trusted replay must receive only the payload');
+    }
+    if (payload.sender === 'outside') return AdapterRefused;
+    const submittedBy = identity
+      ? Schema.decodeUnknownSync(Schema.String)(identity.userId)
+      : null;
+    return {
+      organizationId: 'staff',
+      sender: payload.sender,
+      senderUserId:
+        payload.sender === 'disagree'
+          ? 'other'
+          : (submittedBy ?? payload.sender),
+      submittedBy,
+    };
+  },
+  down: ({ payload, identity }) => {
+    if (identity) Schema.decodeUnknownSync(Schema.String)(identity.accountId);
+    return { sender: payload.sender };
+  },
   program: ({ operations, payload }) =>
     operations
       .send({
         resourceId: `rpl_message_${payload.senderUserId}`,
-        attributes: { observation: payload.senderUserId },
+        attributes: {
+          observation: JSON.stringify({
+            sender: payload.sender,
+            submittedBy: payload.submittedBy,
+          }),
+        },
       })
       .pipe(Effect.as(payload.senderUserId)),
 });

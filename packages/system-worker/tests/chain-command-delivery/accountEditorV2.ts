@@ -15,7 +15,7 @@ export const accountEditorV2 = upgradeActor({
     ...accountEditorV1.authentication,
     identity: makeIdentity({ editorId: primitives.text() }),
     authenticate: ({ credentials }) =>
-      Effect.succeed({ identity: { editorId: credentials }, claims: {} }),
+      Effect.succeed({ identity: { editorId: credentials } }),
   },
   up: { identity: ({ userId }) => ({ editorId: userId }) },
   down: { identity: ({ editorId }) => ({ userId: editorId }) },

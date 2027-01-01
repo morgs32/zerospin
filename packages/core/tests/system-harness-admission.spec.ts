@@ -22,7 +22,7 @@ import { binding, makeInbox } from './fixtures/makeInbox.ts';
 import { messageV1 } from './fixtures/messageV1.ts';
 
 const invalidGrant = 'command-admission-grant-invalid';
-const facts = { identity: { userId: 'bob' }, claims: {} };
+const facts = { identity: { userId: 'bob' } };
 
 describe('Service harness admission', () => {
   const orders = defineService({ name: 'orders' });

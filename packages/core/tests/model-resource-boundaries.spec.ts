@@ -381,7 +381,7 @@ describe('Persisted model references', () => {
           origin: 'direct',
           actorName: 'member',
           actorVersion: 1,
-          claims: { identity: { userId: 'member' }, claims: {} },
+          claims: { identity: { userId: 'member' } },
           commandName: 'editCart',
           contractVersion: 1,
         } as const;
@@ -1115,16 +1115,12 @@ describe('Actor SQL selections', () => {
     expect(JSON.stringify(selected.definition)).not.toContain('Other');
   });
 
-  it('limits Service selection inputs to userId even when authentication returns more claims', () => {
-    const claims = {
-      identity: { userId: 'reader' },
-      claims: { department: 'books' },
-    };
+  it('limits Service selection inputs to verified identity fields', () => {
+    const verified = { identity: { userId: 'reader' } };
     const authentication = {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,
-      claimsSchema: Schema.Struct({ department: Schema.String }),
-      authenticate: () => Effect.succeed(claims),
+      authenticate: () => Effect.succeed(verified),
     };
     const release = (name: string) =>
       makeActor({
@@ -1134,7 +1130,8 @@ describe('Actor SQL selections', () => {
         exposedModels: db.models,
         session: {},
         authentication,
-        authorize: () => Effect.void,
+        accessSchema: Schema.Struct({ department: Schema.String }),
+        authorize: () => Effect.succeed({ department: 'books' }),
         selections: {
           folder: db.findMany(folderV1, {
             where: { id: { eq: sql.placeholder(name) } },
@@ -1142,42 +1139,17 @@ describe('Actor SQL selections', () => {
         },
       });
     const actor = release('userId');
-    expect(Schema.is(actor.claimsSchema)(claims)).toBe(true);
+    expect(Schema.is(actor.claimsSchema)(verified)).toBe(true);
     expect(Schema.is(actor.claimsSchema)({ department: 'books' })).toBe(false);
     expect(() => release('department')).toThrow(
       'selection identity field department',
     );
-    const authenticationWithoutDepartment = {
-      identity: authentication.identity,
-      credentialsSchema: Schema.String,
-      authenticate: () =>
-        Effect.succeed({ identity: { userId: 'reader' }, claims: {} }),
-    };
-    expect(() =>
-      // @ts-expect-error The inherited authorizer requires department.
-      upgradeActor({
-        from: actor,
-        version: 2,
-        authentication: authenticationWithoutDepartment,
-      }),
-    ).toThrow('Inherited Actor policy requires its original claim department');
-    const extended = upgradeActor({
+    const upgraded = upgradeActor({
       from: actor,
       version: 2,
-      authentication: {
-        ...authentication,
-        claimsSchema: Schema.Struct({
-          ...authentication.claimsSchema.fields,
-          team: Schema.String,
-        }),
-        authenticate: () =>
-          Effect.succeed({
-            ...claims,
-            claims: { ...claims.claims, team: 'library' },
-          }),
-      },
+      authentication: { ...authentication, credentialsSchema: Schema.Unknown },
     });
-    expect(extended.authorize).toBe(actor.authorize);
+    expect(upgraded.authorize).toBe(actor.authorize);
   });
 });
 
@@ -1255,7 +1227,7 @@ describe('Contract read projections', () => {
           identity: makeIdentity({ userId: primitives.text() }),
           credentialsSchema: Schema.String,
           authenticate: () =>
-            Effect.succeed({ identity: { userId: folderRow.id }, claims: {} }),
+            Effect.succeed({ identity: { userId: folderRow.id } }),
         },
         selections: {
           folder: graphDb.findMany(folderV1, { where: { id: { eq } } }),

@@ -81,7 +81,6 @@ async function openProjectionSocket() {
       nodeId: null,
       claims: {
         identity: actorKey.identity,
-        claims: { department: 'billing' },
       },
       serviceSessionLock: makeServiceSessionLock({
         kind: 'service',
@@ -480,7 +479,6 @@ it('constructs AggregateSessionApi with snapshot access and no administrative Se
     claims: {
       aggregateId: 'acc_session',
       identity: { userId: 'one' },
-      claims: {},
       identityBindings: {},
       projection: {},
     },

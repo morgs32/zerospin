@@ -157,6 +157,11 @@ describe('Aggregate browser replica', () => {
   for (const [field, changed, code] of [
     ...invalidSnapshots(initial),
     [
+      'obsolete authored claims',
+      { identity: { ...identity, claims: { ...claims, claims: {} } } },
+      'session-claims-mismatch',
+    ],
+    [
       'aggregateName',
       { identity: { ...identity, aggregateName: 'other' } },
       conflict,

@@ -14,7 +14,7 @@ export type IInferAggregateSessionClaims<D> = D extends {
 }
   ? C
   : undefined;
-/** Bound Actor admission controls execution identity and claims. */
+/** Bound Actor admission supplies verified identity and its expiry. */
 export type IInitializedAggregateSession<
   DEFINITION extends IAggregateSessionDefinition = IAggregateSessionDefinition,
   DB extends ISqliteDrizzleDb = ISqliteDrizzleDb,
@@ -76,7 +76,7 @@ export function makeInitializedAggregateSession<
     const claims = structuredClone(admitted.claims);
     const encodedClaims = yield* Schema.encodeEffect(
       sessionDefinition.claimsSchema,
-    )(claims).pipe(
+    )(claims, { onExcessProperty: 'error' }).pipe(
       mapParseError({
         code: 'command-claims-invalid',
         prefix: 'Failed to encode command claims',

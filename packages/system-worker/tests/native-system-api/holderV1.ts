@@ -25,7 +25,7 @@ export const holderV1 = makeActor({
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),
     authenticate: ({ credentials }) =>
-      Effect.succeed({ identity: credentials, claims: {} }),
+      Effect.succeed({ identity: credentials }),
   },
   authorize: props =>
     Effect.gen(function* () {

@@ -58,7 +58,6 @@ describe('Avatar Session', () => {
             claims: {
               aggregateId,
               identity: { userId: subject },
-              claims: {},
               identityBindings: {},
               projection: {},
             },

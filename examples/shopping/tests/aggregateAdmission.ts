@@ -10,7 +10,6 @@ export const accountViewerNode = {
   claims: {
     aggregateId: 'acc_reader',
     identity: { userId: 'one' },
-    claims: {},
     identityBindings: {},
     projection: {},
   },

@@ -78,13 +78,8 @@ describe('Game guest credentials', () => {
 
   it('renews an expired game token for its original guest', async () => {
     const { token, userId, cookie, address } = await firstGuest();
-    const claims = {
-      userId,
-      aggregateId: address,
-      instanceId: 'gam_' + gameId,
-    };
     expect(await authenticateGameGuest(token, jwk, address)).toEqual({
-      ...claims,
+      userId,
       expiresAt: issuedAt + 60 * 60_000,
     });
     vi.setSystemTime(issuedAt + 60 * 60_000);
@@ -94,7 +89,7 @@ describe('Game guest credentials', () => {
     const renewed = await issueGuestToken(request(userId, cookie));
     const guest = decodeGameGuest(await renewed.json());
     expect(await authenticateGameGuest(guest.token, jwk, address)).toEqual({
-      ...claims,
+      userId,
       expiresAt: issuedAt + 120 * 60_000,
     });
   });
@@ -209,7 +204,6 @@ const owner = {
   aggregateVersion: 1,
   aggregateId: 'player.one',
 } as const;
-const claims = { instanceId: 'gam_one' } as const;
 const human = {
   ...owner,
   origin: 'session',
@@ -219,7 +213,6 @@ const human = {
   claims: {
     aggregateId: owner.aggregateId,
     identity: { userId: 'player' },
-    claims,
     projection: {},
     identityBindings: {},
   },
@@ -361,8 +354,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
         const row = { ...initial, board: current };
         db.insert(config.schema.game).values(row).run();
         const payload = { id, board, square };
-        const identity = { ...claims, instanceId: id };
-        const command = { ...session, payload, claims: identity };
+        const command = { ...session, payload };
         const local = yield* playX
           .evaluate({ command, db: readDb })
           .pipe(Effect.exit);
@@ -373,7 +365,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
           contract: playX,
           db,
           payload,
-          claims: { ...human.claims, claims: identity },
+          claims: human.claims,
         }).pipe(Effect.provideContext(noServices), Effect.exit);
         expect(Exit.findErrorOption(canonical)).toMatchObject({
           value: { code: 'aggregate-guard-failed' },
@@ -789,26 +781,31 @@ describe('Game ownership', () => {
     },
     {
       name: 'wrong instance',
-      principal: {
-        ...actor,
-        claims: {
-          ...human.claims,
-          claims: { ...claims, instanceId: 'gam_two' },
-        },
-      },
+      principal: actor,
+      payload: { id: 'gam_two' as const },
       code: 'aggregate-guard-failed',
     },
-  ])('refuses creation for $name', ({ principal, code }) =>
-    Effect.gen(function* () {
-      const harness = yield* makeSystemHarness({ system });
-      const refused = yield* harness
-        .push({ ...owner, ...principal, ...create, id: 'cmd_create' })
-        .pipe(Effect.exit);
-      expect(Exit.findErrorOption(refused)).toMatchObject({ value: { code } });
-      expect(yield* harness.systemApi.executeAggregateQuery(gameRows)).toEqual(
-        [],
-      );
-    }).pipe(Effect.provide(NanoIdFactory)),
+  ])(
+    'refuses creation for $name',
+    ({ principal, payload = create.payload, code }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeSystemHarness({ system });
+        const refused = yield* harness
+          .push({
+            ...owner,
+            ...principal,
+            ...create,
+            payload,
+            id: 'cmd_create',
+          })
+          .pipe(Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+        expect(
+          yield* harness.systemApi.executeAggregateQuery(gameRows),
+        ).toEqual([]);
+      }).pipe(Effect.provide(NanoIdFactory)),
   );
 
   it.effect('refuses a second game in the same Aggregate', () =>
@@ -849,7 +846,6 @@ describe('Game ownership', () => {
             claims: {
               ...human.claims,
               aggregateId,
-              claims: { instanceId },
             },
             payload: { id: instanceId },
           });
@@ -871,11 +867,8 @@ describe('Game ownership', () => {
         const refused = yield* harness
           .push({
             ...move,
-            id: 'cmd_wrong_claims',
-            claims: {
-              ...human.claims,
-              claims: { ...claims, instanceId: 'gam_two' },
-            },
+            id: 'cmd_wrong_game',
+            payload: { ...openingMove, id: 'gam_two' },
           })
           .pipe(Effect.exit);
         expect(Exit.findErrorOption(refused)).toMatchObject({

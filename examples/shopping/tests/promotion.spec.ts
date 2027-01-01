@@ -650,7 +650,7 @@ describe('Shopping promotion reservations', () => {
             actorName: 'shopper',
             actorVersion: 1,
             contractVersion: 1,
-            claims: { identity: { userId: 'user_two' }, claims: {} },
+            claims: { identity: { userId: 'user_two' } },
           }),
         );
         expect(Exit.findErrorOption(refused)).toMatchObject({

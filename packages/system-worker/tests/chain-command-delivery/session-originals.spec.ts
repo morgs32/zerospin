@@ -147,7 +147,7 @@ describe('Native System Archive', () => {
           actorVersion: 1,
           actorName: 'member',
           origin: 'direct',
-          claims: { identity: { userId: 'one' }, claims: {} },
+          claims: { identity: { userId: 'one' } },
           aggregateIndex: 2,
         }),
       ).toThrow(
@@ -204,7 +204,6 @@ describe('Aggregate original execution', () => {
         } as const;
         const claims = {
           identity: { userId: 'alice' },
-          claims: {},
           expiresAt: 5,
         };
         const session = {
@@ -417,7 +416,6 @@ describe('Aggregate original execution', () => {
             keys: [
               'access',
               'aggregateId',
-              'claims',
               'db',
               'failures',
               'identity',
@@ -595,8 +593,8 @@ describe('Aggregate original execution', () => {
         expect(authenticateSource).not.toHaveBeenCalled();
         expect(authenticateReplay).not.toHaveBeenCalled();
         expect(replayGuard.mock.calls).toEqual([
-          [claims.identity, claims.claims, 'writer'],
-          [claims.identity, claims.claims, 'reader'],
+          [claims.identity, 'writer'],
+          [claims.identity, 'reader'],
         ]);
         // A second delivery cannot substitute permission for a saved denial.
         const deniedRow = rows[1]!.row;
@@ -709,8 +707,8 @@ describe('Aggregate original execution', () => {
           readAggregateMaterializationHead(parallel),
         );
         expect(replayGuard.mock.calls.slice(2)).toEqual([
-          [claims.identity, claims.claims, 'writer'],
-          [claims.identity, claims.claims, 'reader'],
+          [claims.identity, 'writer'],
+          [claims.identity, 'reader'],
         ]);
         const replayArchive = yield* makeProvisionedInMemorySqljsDb({
           dbConfig: aggregateVersionArchiveDbConfig,
@@ -814,7 +812,6 @@ describe('Aggregate original execution', () => {
         });
         expect(replayGuardV3).toHaveBeenCalledExactlyOnceWith(
           claims.identity,
-          claims.claims,
           {},
           'writer',
           committed.outcome.finalizedAt.getTime(),
@@ -958,7 +955,7 @@ describe('Aggregate replay with selected repositories', () => {
               actorVersion: 1,
               commandName: 'edit',
               contractVersion: 1,
-              claims: { identity: { userId: 'alice' }, claims: {} },
+              claims: { identity: { userId: 'alice' } },
               payload: JSON.stringify({ action: 'delete' }),
             }),
           ),
@@ -1010,7 +1007,6 @@ describe('Aggregate replay with selected repositories', () => {
         });
         expect('claims' in evaluated && evaluated.claims).toEqual({
           identity: { userId: 'alice' },
-          claims: {},
         });
         assert(
           original.origin !== 'subscription' &&
@@ -1084,7 +1080,7 @@ describe('Aggregate replay with selected repositories', () => {
               actorVersion: 1,
               commandName,
               contractVersion: 1,
-              claims: { identity: { userId: 'alice' }, claims: {} },
+              claims: { identity: { userId: 'alice' } },
               payload: JSON.stringify(payload),
             }),
           ),

@@ -38,6 +38,7 @@ import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const completeAuthorizationRead = vi.fn(() => Effect.void);
+const readCurrentRole = vi.fn(() => Effect.succeed('active'));
 const initialize = vi.fn(() => Effect.void);
 const moderator = makeActor({
   definition: defineAggregateActor({ name: 'moderator' }),
@@ -57,31 +58,25 @@ const moderator = makeActor({
       subject: primitives.text(),
       organization: primitives.text(),
     }),
-    credentialsSchema: Schema.Literals([
-      'active',
-      'removed',
-      'offline',
-      'moved',
-    ]),
-    claimsSchema: Schema.Struct({ role: Schema.String }),
+    credentialsSchema: Schema.Literals(['active', 'moved']),
     authenticate: ({ credentials }) =>
       Effect.succeed({
         identity: {
           subject: 'alice',
           organization: credentials === 'moved' ? 'blue' : 'red',
         },
-        claims: { role: credentials },
         expiresAt: 5000,
       }),
   },
 
   accessSchema: Schema.Struct({ limit: Schema.Finite }),
   authorize: Effect.fn('moderator.authorize')(function* (props) {
-    const { identity, claims } = props;
+    const { identity } = props;
     yield* completeAuthorizationRead();
-    if (claims.role === 'offline') return yield* makeZerospinError('outage');
-    if (claims.role === 'invalid') return { limit: Number.NaN };
-    if (identity.organization !== 'red' || claims.role !== 'active') {
+    const role = yield* readCurrentRole();
+    if (role === 'offline') return yield* makeZerospinError('outage');
+    if (role === 'invalid') return { limit: Number.NaN };
+    if (identity.organization !== 'red' || role !== 'active') {
       return yield* new ActorAccessDenied();
     }
     return { limit: 1 };
@@ -129,7 +124,6 @@ it.effect(
         actorVersion,
         claims: {
           identity: { subject: 'alice', organization: 'red' },
-          claims: { role: 'active' },
         },
       };
       const grant = yield* resolveAdmissionGrant({
@@ -166,26 +160,10 @@ it.effect(
       const db = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateVersionRepoDbConfig,
       });
-      const [active, removed, outage, moved] = yield* Effect.all([
-        authenticateAggregate({
-          ...selection,
-          request: { aggregateId, credentials: 'active' },
-        }),
-        authenticateAggregate({
-          ...selection,
-          request: { aggregateId, credentials: 'removed' },
-        }),
-        authenticateAggregate({
-          ...selection,
-          request: { aggregateId, credentials: 'offline' },
-        }),
-        authenticateAggregate({
-          ...selection,
-          request: { aggregateId, credentials: 'moved' },
-        }),
-      ]);
-      expect(sameSessionIdentity(active, removed)).toBe(true);
-      expect(sameSessionIdentity(active, moved)).toBe(false);
+      const active = yield* authenticateAggregate({
+        ...selection,
+        request: { aggregateId, credentials: 'active' },
+      });
       const check = (claims: typeof active) =>
         decodeSessionAccess({
           aggregateRelease: account,
@@ -226,16 +204,14 @@ it.effect(
             }),
           ),
         );
-      expect(yield* Effect.exit(authorize(removed))).toMatchObject({
+      readCurrentRole.mockReturnValueOnce(Effect.succeed('removed'));
+      expect(yield* Effect.exit(authorize(active))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-revoked' } }] },
       });
       // Unstorable facts must fail before admission, even when a guard never reads them.
-      expect(
-        yield* Effect.exit(
-          authorize({ ...active, claims: { role: 'invalid' } }),
-        ),
-      ).toMatchObject({
+      readCurrentRole.mockReturnValueOnce(Effect.succeed('invalid'));
+      expect(yield* Effect.exit(authorize(active))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-unavailable' } }] },
       });
@@ -243,8 +219,10 @@ it.effect(
       yield* authorize(active);
       expect(initialize).toHaveBeenCalledTimes(1);
       expect(yield* check(active)).toBe(true);
-      expect(yield* check(removed)).toBe(false);
-      expect(yield* Effect.exit(check(outage))).toMatchObject({
+      readCurrentRole.mockReturnValueOnce(Effect.succeed('removed'));
+      expect(yield* check(active)).toBe(false);
+      readCurrentRole.mockReturnValueOnce(Effect.succeed('offline'));
+      expect(yield* Effect.exit(check(active))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-unavailable' } }] },
       });
@@ -275,7 +253,7 @@ it.effect(
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-expired' } }] },
       });
-      // An original admitted before expiry keeps the claims it was admitted with.
+      // An original admitted before expiry keeps its verified identity.
       expect(yield* check(active)).toBe(true);
       expect(initialize).toHaveBeenCalledTimes(1);
     }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
@@ -286,20 +264,19 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const aggregateId = 'acc_one';
-      const [active, changed, moved] = yield* Effect.all([
+      const [active, moved] = yield* Effect.all([
         authenticateAggregate({
           ...selection,
           request: { aggregateId, credentials: 'active' },
         }),
         authenticateAggregate({
           ...selection,
-          request: { aggregateId, credentials: 'removed' },
-        }),
-        authenticateAggregate({
-          ...selection,
           request: { aggregateId, credentials: 'moved' },
         }),
       ]);
+      const renewed = { ...active, expiresAt: 6000 };
+      expect(sameSessionIdentity(active, renewed)).toBe(true);
+      expect(sameSessionIdentity(active, moved)).toBe(false);
       expect(active.projection).toEqual({});
       expect(moved.projection).toEqual(active.projection);
       const chain = yield* makeProvisionedInMemorySqljsDb({
@@ -315,7 +292,7 @@ it.effect(
       expect(
         yield* registerAggregateNodeTx(chain, {
           ...registration,
-          claims: changed,
+          claims: renewed,
         }),
       ).toBe(true);
       expect(

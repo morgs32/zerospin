@@ -10,7 +10,7 @@ import type { IOwnerGuards } from '../contracts/ownerGuards.ts';
 import type { IInvalidReadProjectionNames } from '../contracts/readProjection.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type { IAuthentication, IClaimsSchema } from '../identity/types.ts';
+import type { IAuthentication } from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
   IQuerySelections,
@@ -111,7 +111,6 @@ export function makeActor<
   {},
   never,
   IDENTITY,
-  Schema.Struct<{}>,
   undefined,
   never,
   {},
@@ -134,7 +133,6 @@ export function makeActor<
   const MODELS extends IAnyModels | undefined = undefined,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = IIdentityShape,
-  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const ACCESS extends IAccessSchema | undefined = undefined,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   AUTHORIZE = unknown,
@@ -159,7 +157,6 @@ export function makeActor<
       IOwnerGuards<
         CONTRACTS,
         Omit<DB['models'], keyof NoInfer<OWNED>>,
-        EXTRA['Type'],
         K,
         IDENTITY,
         IAccessFacts<NoInfer<ACCESS>>
@@ -168,7 +165,7 @@ export function makeActor<
   } & ({
     subscribable?: never;
     membership?: Exclude<keyof DB['models'], keyof NoInfer<OWNED>> & string;
-    authentication: IAuthentication<IAddress<K>, CREDENTIALS, EXTRA, IDENTITY>;
+    authentication: IAuthentication<IAddress<K>, CREDENTIALS, IDENTITY>;
     accessSchema?: ACCESS;
     authorize: AUTHORIZE &
       ILocalAuthorization<
@@ -209,8 +206,7 @@ export function makeActor<
               IInitialization<
                 K,
                 Omit<DB['models'], keyof NoInfer<OWNED>>,
-                IDENTITY,
-                EXTRA['Type']
+                IDENTITY
               >;
           };
         }
@@ -228,7 +224,6 @@ export function makeActor<
     GUARDS,
     CREDENTIALS,
     IDENTITY,
-    EXTRA,
     ACCESS,
     never,
     {},
@@ -252,7 +247,6 @@ export function makeActor<
   const MODELS extends IAnyModels | undefined = undefined,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = IIdentityShape,
-  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const ACCESS extends IAccessSchema | undefined = undefined,
   R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
@@ -274,7 +268,6 @@ export function makeActor<
       IOwnerGuards<
         CONTRACTS,
         DB['models'],
-        EXTRA['Type'],
         K,
         IDENTITY,
         IAccessFacts<NoInfer<ACCESS>>
@@ -290,19 +283,13 @@ export function makeActor<
     | ({
         subscribable?: never;
         membership?: keyof DB['models'] & string;
-        authentication: IAuthentication<
-          IAddress<K>,
-          CREDENTIALS,
-          EXTRA,
-          IDENTITY
-        >;
+        authentication: IAuthentication<IAddress<K>, CREDENTIALS, IDENTITY>;
         accessSchema?: ACCESS;
         authorize?: AUTHORIZE &
           IAuthorization<
             K,
             DB['models'],
             IDENTITY,
-            EXTRA['Type'],
             IAccessFacts<NoInfer<ACCESS>>,
             R,
             DEPENDENCIES
@@ -317,7 +304,7 @@ export function makeActor<
               exposedModels: IAnyModels;
               session: {
                 initialize?: INITIALIZE &
-                  IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
+                  IInitialization<K, DB['models'], IDENTITY>;
               };
             }
         ))
@@ -335,7 +322,6 @@ export function makeActor<
     GUARDS,
     CREDENTIALS,
     IDENTITY,
-    EXTRA,
     ACCESS,
     R,
     DEPENDENCIES,

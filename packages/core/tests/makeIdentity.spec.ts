@@ -15,9 +15,9 @@ import {
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -80,7 +80,6 @@ describe('makeIdentity', () => {
       authenticate: ({ credentials }) =>
         Effect.succeed({
           identity: { chatUserId: credentials },
-          claims: {},
         }),
     },
     authorize: ({ identity }) => {
@@ -274,23 +273,16 @@ describe('makeIdentity', () => {
     expect(next.authorize).toBe(authorize);
   });
 
-  it('preserves authored claims checks even when the decoded type is unchanged', () => {
-    const claims = Schema.Struct({ role: Schema.String });
-    const actor = upgradeActor({
-      from: protectedMember,
-      authentication: {
-        ...login,
-        claimsSchema: claims.check(
-          Schema.makeFilter(({ role }) => role !== ''),
-        ),
-      },
-    });
+  it('rejects an authored claims schema when Actor construction bypasses typechecking', () => {
+    const authentication = {
+      ...login,
+      claimsSchema: Schema.Struct({ role: Schema.String }),
+    };
     expect(() =>
-      upgradeActor({
-        from: actor,
-        authentication: { ...login, claimsSchema: claims },
-      }),
-    ).toThrow('Inherited Actor policy requires its original claims checks');
+      Reflect.apply(upgradeActor, undefined, [
+        { from: protectedMember, authentication },
+      ]),
+    ).toThrow();
   });
 
   it('withdraws the active grant and retains its guard and protected identity binding', () => {
@@ -806,7 +798,7 @@ describe('makeIdentity', () => {
         identity: renamed,
         credentialsSchema: Schema.String,
         authenticate: ({ credentials }) =>
-          Effect.succeed({ identity: { chatUserId: credentials }, claims: {} }),
+          Effect.succeed({ identity: { chatUserId: credentials } }),
       },
       db: member.db,
       selections: messageSelections,
@@ -888,7 +880,7 @@ describe('makeIdentity', () => {
     ).toThrow('id');
   });
 
-  it('binds a selection to the declared identity and refuses claims-only placeholders', () => {
+  it('binds a selection to the declared identity and rejects undeclared placeholders', () => {
     const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
     const policy = {
       version: 1,
@@ -905,7 +897,6 @@ describe('makeIdentity', () => {
     const authentication = {
       identity: chat,
       credentialsSchema: Schema.String,
-      claimsSchema: Schema.Struct({ role: Schema.String }),
       authenticate: () => Effect.die('unused'),
     };
     const actor = makeActor({
@@ -971,7 +962,6 @@ describe('makeIdentity', () => {
           claims: {
             aggregateId: 'red',
             identity: { chatUserId: 'alice' },
-            claims: {},
             projection: {},
             identityBindings: {
               send: {
@@ -1006,7 +996,6 @@ describe('makeIdentity', () => {
   const accessSession = Effect.gen(function* () {
     const roles: string[] = [];
     let initialized = false;
-    const claimsSchema = Schema.Struct({ role: Schema.String });
     const post = makeContract({
       definition: defineAggregateContract('post'),
       version: 1,
@@ -1024,12 +1013,10 @@ describe('makeIdentity', () => {
       authentication: {
         identity: chat,
         credentialsSchema: Schema.String,
-        claimsSchema,
         authenticate: props => {
           const { credentials } = props;
           return Effect.succeed({
             identity: { userId: credentials },
-            claims: { role: 'editor' },
           });
         },
       },
@@ -1047,14 +1034,15 @@ describe('makeIdentity', () => {
       selections: messageSelections,
       accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
       authorize: props => {
-        const { claims } = props;
-        return Effect.succeed({ role: claims.role, ignored: 'private' });
+        const { identity } = props;
+        expect(identity.userId).toBe('alice');
+        return Effect.succeed({ role: 'editor', ignored: 'private' });
       },
       guards: {
         post: props => {
-          const { access, claims } = props;
+          const { access, identity } = props;
           return Effect.gen(function* () {
-            expect(claims.role).toBe('editor');
+            expect(identity.userId).toBe('alice');
             expect(Object.keys(access)).toEqual(['role']);
             roles.push(yield* access.role);
           });
@@ -1090,7 +1078,6 @@ describe('makeIdentity', () => {
       claims: {
         aggregateId: 'red',
         identity: { userId: 'alice' },
-        claims: { role: 'editor' },
         projection: {},
         identityBindings: {
           post: {
@@ -1437,7 +1424,6 @@ describe('historical Actor facts', () => {
   });
   const original = {
     identity: { userId: 'bob', organizationId: 'red' },
-    claims: {},
   };
   const originalAccess = {
     organizationId: 'blue',
@@ -1457,12 +1443,9 @@ describe('historical Actor facts', () => {
             fromVersion: 1,
             original,
             originalAccess: { ...originalAccess, organizationId },
-            contract: emptyTrash,
-            payload: {},
           });
           expect(receiving.actorClaims).toEqual({
             identity: { userId: 'bob', teamId: 'red' },
-            claims: {},
           });
           expect(receiving.access).toEqual({
             organizationId,
@@ -1499,7 +1482,6 @@ describe('historical Actor facts', () => {
         };
         const newerFacts = {
           identity: { userId: 'bob', teamId: 'red' },
-          claims: {},
         };
         const prepared = yield* prepareDownFacts({
           actor: newest,
@@ -1519,8 +1501,6 @@ describe('historical Actor facts', () => {
           fromVersion: 3,
           original: newerFacts,
           downFacts: restored,
-          contract: emptyTrash,
-          payload: {},
         });
         expect(receiving).toEqual({
           actorClaims: original,
@@ -1599,7 +1579,7 @@ describe('historical Actor facts', () => {
       Effect.gen(function* () {
         const refuse = upgradeActor({
           from: member,
-          down: { access: (): typeof DownAdapterRefused => DownAdapterRefused },
+          down: { access: (): typeof AdapterRefused => AdapterRefused },
         });
         const refusal = yield* Effect.exit(
           prepareDownFacts({
@@ -1611,7 +1591,7 @@ describe('historical Actor facts', () => {
         );
         expect(refusal).toMatchObject({
           _tag: 'Failure',
-          cause: { reasons: [{ _tag: 'Fail', error: DownAdapterRefused }] },
+          cause: { reasons: [{ _tag: 'Fail', error: AdapterRefused }] },
         });
 
         for (const { code, up } of [

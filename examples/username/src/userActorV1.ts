@@ -63,7 +63,6 @@ export const userActorV1 = makeActor({
       }
       return {
         identity: { userId },
-        claims: {},
         expiresAt: payload.exp * 1000,
       };
     }),

@@ -1,5 +1,4 @@
 import * as sdk from '@zerospin/sdk';
-import * as Effect from 'effect/Effect';
 
 import {
   addReleaseCartItemV1,
@@ -9,6 +8,6 @@ import {
 export const addReleaseCartItemV2 = sdk.upgradeContract({
   from: addReleaseCartItemV1,
   version: 2,
-  down: ({ payload }) => Effect.succeed(payload),
+  down: ({ payload }) => payload,
   program: input => recordReleaseCartItem(input, 2),
 });

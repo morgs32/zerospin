@@ -31,7 +31,6 @@ export const employeeV1 = makeActor({
             credentials === 'carol' ? 'org_destination' : 'org_source',
           department: 'first',
         },
-        claims: {},
       }),
   },
   exposedModels: { repository: repositoryV1 },

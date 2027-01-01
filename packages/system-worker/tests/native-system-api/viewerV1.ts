@@ -32,7 +32,7 @@ export const viewerV1 = makeActor({
       if (credentials.userId === 'mismatched') {
         return Effect.fail(makeZerospinError('identity-aggregate-id-mismatch'));
       }
-      return Effect.succeed({ identity: credentials, claims: {} });
+      return Effect.succeed({ identity: credentials });
     },
   },
   authorize: ({ identity }) =>

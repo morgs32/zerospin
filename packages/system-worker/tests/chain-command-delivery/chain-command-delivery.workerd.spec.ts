@@ -191,7 +191,7 @@ it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and 
     origin: 'direct',
     actorName: 'viewer',
     actorVersion: 1,
-    claims: { identity: { userId: 'one' }, claims: {} },
+    claims: { identity: { userId: 'one' } },
   } as const;
   const trusted = { ...receive, origin: 'direct' } as const;
   const before = await runInDurableObject(chain, readAdmission);
@@ -1452,7 +1452,6 @@ async function openShoppingShopper() {
     claims: {
       aggregateId,
       identity: { userId: aggregateId },
-      claims: {},
       identityBindings: {},
       projection: {},
     },

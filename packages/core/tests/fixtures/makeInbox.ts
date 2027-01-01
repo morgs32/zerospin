@@ -101,7 +101,7 @@ export function makeInbox() {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,
       authenticate: ({ credentials }) =>
-        Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+        Effect.succeed({ identity: { userId: credentials } }),
     },
     selections: { mailboxMessage: db.findMany(mailboxMessageV1) },
     contracts: { append },
@@ -116,7 +116,7 @@ export function makeInbox() {
         assert<
           Equals<
             keyof typeof props,
-            'aggregateId' | 'identity' | 'claims' | 'aggregateApis' | 'db'
+            'aggregateId' | 'identity' | 'aggregateApis' | 'db'
           >
         >();
 

@@ -208,6 +208,7 @@ export function makeStandaloneWorkerRuntime(props: {
         sessionDefinition,
         Schema.decodeUnknownSync(sessionDefinition.claimsSchema)(
           request.claims,
+          { onExcessProperty: 'error' },
         ),
       );
       const path = standalonePath(RoutePattern.parse(request.pattern), claims);
@@ -322,6 +323,7 @@ export function makeStandaloneWorkerRuntime(props: {
                     sessionDefinition,
                     Schema.decodeUnknownSync(sessionDefinition.claimsSchema)(
                       command.claims,
+                      { onExcessProperty: 'error' },
                     ),
                   );
                 if (commandAggregateId !== command.aggregateId) {

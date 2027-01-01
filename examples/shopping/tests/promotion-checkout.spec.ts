@@ -80,7 +80,6 @@ const marketplaceShopper = {
   sessionName: 'marketplaceSession',
   claims: {
     identity: { userId: user.aggregateId },
-    claims: {},
   },
 } as const;
 const retryPayment = {
@@ -698,7 +697,7 @@ describe('Marketplace checkout', () => {
             id: 'cmd_foreign_approval',
             nodeId: 'node_outsider',
             sessionId: 'sesn_outsider',
-            claims: { identity: { userId: 'user_other' }, claims: {} },
+            claims: { identity: { userId: 'user_other' } },
             payload: { ...freshAuthorization, userId: 'user_other' },
           }),
         );

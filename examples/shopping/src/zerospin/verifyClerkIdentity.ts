@@ -51,6 +51,6 @@ export const shoppingLogin = {
     credentials: typeof clerkCredentialsSchema.Type;
   }) =>
     verifyClerkIdentity(credentials).pipe(
-      Effect.map(userId => ({ identity: { userId }, claims: {} })),
+      Effect.map(userId => ({ identity: { userId } })),
     ),
 };

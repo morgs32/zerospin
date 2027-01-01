@@ -1,6 +1,6 @@
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
-import { aggregateIdentityClaims } from '@zerospin/core/identity/actorClaimsSchema';
+import { actorIdentityClaims } from '@zerospin/core/identity/actorClaimsSchema';
 import { AuthenticationPolicySchema } from '@zerospin/core/identity/AuthenticationPolicySchema';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
@@ -11,7 +11,7 @@ import * as Schema from 'effect/Schema';
 
 import { bindProjection } from '../../../../projection/actorProjection.js';
 
-/** Authenticate complete claims for the explicitly requested aggregate. */
+/** Authenticate and encode the verified identity for the explicitly requested aggregate. */
 export const authenticateAggregateClaims = Effect.fn(
   'AggregateApi.authenticateAggregateClaims',
 )(function* (props: {
@@ -49,7 +49,7 @@ export const authenticateAggregateClaims = Effect.fn(
     }),
   );
 
-  // 2 — authenticate once, then validate the server-produced complete claims
+  // 2 — authenticate once, then validate the identity and optional expiry
   const result = yield* runAuthoredCallback({
     code: 'aggregate-authentication-failed',
     program: Effect.suspend(() =>
@@ -60,18 +60,11 @@ export const authenticateAggregateClaims = Effect.fn(
     ),
   }).pipe(Effect.provide(NanoIdFactory));
 
-  // The Actor supplies the stable identity and current claims. Only the
-  // addressed release can supply the grants. The address comes from the request.
-
   if (!actor.identityBindings) {
     return yield* makeZerospinError('admission-policy-invalid');
   }
-  const { identity, claims, expiresAt } = aggregateIdentityClaims(
-    authentication.identity,
-    authentication.claimsSchema ?? Schema.Struct({}),
-  ).fields;
   const encoded = yield* Schema.encodeUnknownEffect(
-    Schema.Struct({ identity, claims, expiresAt }),
+    actorIdentityClaims(authentication.identity),
   )(result, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'identity-result-invalid',

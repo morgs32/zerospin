@@ -33,7 +33,7 @@ const key = {
   actorVersion: 1,
   identity: { userId: 'rsv_selected' },
 };
-const claims = { identity: key.identity, claims: { role: 'reader' } };
+const claims = { identity: key.identity };
 const actor = system.services.reservations.releases[1].actors.capabilityViewer;
 const lock = makeServiceSessionLock({
   identity: actor.authentication.identity,
@@ -404,10 +404,10 @@ it.each([
   ['user', { claims: { ...claims, identity: { userId: 'other' } } }, mismatch],
   [
     'extra claim',
-    { claims: { ...claims, claims: { ...claims.claims, extra: true } } },
+    { claims: { ...claims, claims: { extra: true } } },
     invalidClaims,
   ],
-  ['missing role', { claims: { ...claims, claims: {} } }, invalidClaims],
+  ['obsolete claims', { claims: { ...claims, claims: {} } }, invalidClaims],
   [
     'extra lock field',
     { serviceSessionLock: { ...lock, extra: true } },

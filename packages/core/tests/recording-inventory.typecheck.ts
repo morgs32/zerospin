@@ -37,7 +37,7 @@ const credentials = {
   identity: makeIdentity({ userId: primitives.text() }),
   credentialsSchema: Schema.String,
   authenticate: (input: { credentials: string }) =>
-    Effect.succeed({ identity: { userId: input.credentials }, claims: {} }),
+    Effect.succeed({ identity: { userId: input.credentials } }),
 };
 const actor = {
   version: 1,

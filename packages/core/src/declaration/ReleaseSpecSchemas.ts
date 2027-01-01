@@ -74,7 +74,6 @@ export const ActorSpecSchema = Schema.Struct({
     Schema.Struct({
       identity: encodedShapeSchema.check(Schema.isMinProperties(1)),
       credentialsJsonSchema: jsonSchema,
-      claimsJsonSchema: jsonSchema,
     }),
   ),
   exposedModels: Schema.optionalKey(

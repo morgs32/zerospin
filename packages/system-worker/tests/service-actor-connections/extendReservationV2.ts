@@ -6,8 +6,8 @@ import { extendReservationV1 } from './extendReservationV1.ts';
 export const extendReservationV2 = upgradeContract({
   from: extendReservationV1,
   version: 2,
-  up: ({ payload }) => Effect.succeed(payload),
-  down: ({ payload }) => Effect.succeed(payload),
+  up: ({ payload }) => payload,
+  down: ({ payload }) => payload,
   program: Effect.fn(function* ({ payload, operations }) {
     yield* operations.updateReservation({
       resourceId: payload.reservationId,

@@ -156,7 +156,6 @@ const readConversation = Effect.fn('test.readConversation')(function* (props: {
       claims: {
         aggregateId: key.aggregateId,
         identity,
-        claims: {},
         projection: {},
         identityBindings: {},
       },
@@ -496,7 +495,7 @@ describe('Organization profile history', () => {
         const { chain, binding, admission } = yield* openHistory(39);
         const original = yield* openAtCheckpoint(organization, 39);
         const addressV3 = { ...key, aggregateVersion: 3 };
-        const claims = { identity: { userId: 'jo' }, claims: {} };
+        const claims = { identity: { userId: 'jo' } };
         const readAggregateApi = () => Effect.die('Unexpected remote read');
         const policy = {
           db: original,
@@ -793,7 +792,7 @@ describe('Organization profile history', () => {
         expect(Exit.findErrorOption(refusedRead)).toMatchObject({
           value: { code: 'session-access-revoked' },
         });
-        const alice = { identity: { userId: 'alice' }, claims: {} };
+        const alice = { identity: { userId: 'alice' } };
         const outsider = yield* admitDirectAggregateCommandTx(chain, {
           key,
           systemSpec: registered,

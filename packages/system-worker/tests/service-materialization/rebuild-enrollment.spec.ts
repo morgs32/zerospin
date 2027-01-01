@@ -30,7 +30,7 @@ it.effect(
         serviceVersion: 1,
         origin: 'direct',
         actorName: 'reader',
-        claims: { identity: { userId: 'alice' }, claims: {} },
+        claims: { identity: { userId: 'alice' } },
         actorVersion: 1,
         commandName: 'reserve',
         contractVersion: 1,

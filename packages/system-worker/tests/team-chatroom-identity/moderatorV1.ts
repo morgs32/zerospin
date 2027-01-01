@@ -26,7 +26,6 @@ export const moderatorV1 = makeActor({
   authentication: {
     identity: moderatorIdentity,
     credentialsSchema: Schema.Struct({ assertion: Schema.String }),
-    claimsSchema: Schema.Struct({ role: Schema.String }),
     authenticate: Effect.fn('moderator.authenticate')(function* (props) {
       const { aggregateId, credentials } = props;
       const { assertion } = credentials;
@@ -35,7 +34,7 @@ export const moderatorV1 = makeActor({
       );
       if (
         assertion !== 'bob-moderator' &&
-        assertion !== 'bob-reader' &&
+        assertion !== 'team-outsider' &&
         !(
           timed &&
           ['bob-renewed', 'bob-no-expiry', 'bob-moved'].includes(assertion)
@@ -45,10 +44,9 @@ export const moderatorV1 = makeActor({
       }
       const facts = {
         identity: {
-          userId: 'user_bob',
+          userId: assertion === 'team-outsider' ? 'user_outsider' : 'user_bob',
           organizationId: assertion === 'bob-moved' ? 'org_other' : 'org_acme',
         },
-        claims: { role: assertion === 'bob-reader' ? 'reader' : 'moderator' },
       };
       if (!timed || assertion === 'bob-no-expiry') {
         return facts;
@@ -62,11 +60,8 @@ export const moderatorV1 = makeActor({
   },
   authorize: props =>
     Effect.gen(function* () {
-      const { db, identity, claims } = props;
-      if (
-        identity.organizationId !== 'org_acme' ||
-        claims.role !== 'moderator'
-      ) {
+      const { db, identity } = props;
+      if (identity.organizationId !== 'org_acme') {
         return yield* new ActorAccessDenied();
       }
       const member = yield* db.findFirst(membershipV1, {

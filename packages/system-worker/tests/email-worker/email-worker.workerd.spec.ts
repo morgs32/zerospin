@@ -158,7 +158,6 @@ it('delivers one identity-bound reference from a Worker without an Instance secr
   const command = result.success.rows[0]!;
   expect(command).toHaveProperty('claims', {
     identity: { workerId: 'inbound' },
-    claims: { mailbox: 'permitted' },
     expiresAt: Date.UTC(2100, 0, 1),
   });
   assert(command.origin !== 'subscription');

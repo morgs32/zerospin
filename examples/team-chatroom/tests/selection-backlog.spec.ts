@@ -430,7 +430,7 @@ describe('Aggregate selection backlog', () => {
                     origin: 'direct',
                     actorName: 'invitee',
                     actorVersion: 1,
-                    claims: { identity: { userId }, claims: {} },
+                    claims: { identity: { userId } },
                     commandName,
                     contractVersion: 1,
                     payload: JSON.stringify({

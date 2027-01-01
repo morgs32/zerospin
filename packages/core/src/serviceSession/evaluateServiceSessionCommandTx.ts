@@ -85,7 +85,7 @@ export function evaluateServiceSessionCommandTx(
           }
           const encodedClaims = yield* Schema.encodeEffect(
             definition.claimsSchema,
-          )(claims).pipe(
+          )(claims, { onExcessProperty: 'error' }).pipe(
             mapParseError({
               code: 'service-session-claims-invalid',
               prefix: 'Invalid service session claims',

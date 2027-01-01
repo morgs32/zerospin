@@ -23,7 +23,7 @@ export const serviceReadinessViewerV1 = makeActor({
       token: Schema.Literal('fixture-readiness-token'),
     }),
     authenticate: () =>
-      Effect.succeed({ identity: { userId: 'fixture-reader' }, claims: {} }),
+      Effect.succeed({ identity: { userId: 'fixture-reader' } }),
   },
   authorize: ({ identity }) =>
     identity.userId === 'fixture-reader'

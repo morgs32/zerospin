@@ -8,6 +8,6 @@ export const authentication = {
   credentialsSchema: Schema.String,
   authenticate: (props: { credentials: string }) => {
     const { credentials } = props;
-    return Effect.succeed({ identity: { userId: credentials }, claims: {} });
+    return Effect.succeed({ identity: { userId: credentials } });
   },
 };

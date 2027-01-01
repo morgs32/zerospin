@@ -18,8 +18,7 @@ export const customerV1 = makeActor({
   authentication: {
     identity: customerIdentity,
     credentialsSchema: Schema.Struct({ token: Schema.Literal('customer') }),
-    authenticate: () =>
-      Effect.succeed({ identity: { userId: 'verified' }, claims: {} }),
+    authenticate: () => Effect.succeed({ identity: { userId: 'verified' } }),
   },
   selections: { reservation: db.findMany(reservationV1) },
   contracts: { reserveSeat: reserveSeatV1 },

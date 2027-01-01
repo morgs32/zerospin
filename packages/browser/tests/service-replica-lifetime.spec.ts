@@ -184,6 +184,11 @@ describe('Service browser replica', () => {
   for (const [field, changed, code] of [
     ...invalidSnapshots(initial),
     [
+      'obsolete authored claims',
+      { identity: { ...identity, claims: { ...claims, claims: {} } } },
+      'session-claims-mismatch',
+    ],
+    [
       'serviceName',
       { identity: { ...identity, serviceName: 'other' } },
       conflict,

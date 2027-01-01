@@ -43,7 +43,7 @@ it('finishes an admitted invitation refresh after Users closes application admis
     commandName: 'refreshInvitations',
     contractVersion: 1,
     payload: '{"userId":"user_alice"}',
-    claims: { identity: { userId: 'user_alice' }, claims: {} },
+    claims: { identity: { userId: 'user_alice' } },
   } as const;
   const admitted = (await chain.admitDirectCommand({ command })).result;
   if (admitted._tag !== 'Success') expect.fail(admitted.failure.code);

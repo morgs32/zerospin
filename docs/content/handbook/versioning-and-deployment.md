@@ -217,11 +217,12 @@ release that previously selected contract 1 automatically.
    Older registered releases also consume newer admitted commands. When an
    older release continues supporting an evolved contract, provide the required
    reverse adapters, including explicit identity adapters when the payload is
-   unchanged. If a valid newer input cannot be represented by the older
-   contract, the ordinary contract’s `down` adapter can return
-   `DownAdapterRefused` from the SDK. After validating the
-   source command, replay records the executing release's unsupported outcome
-   and advances. Missing adapters, unexpected failures and invalid output
+   unchanged. Ordinary `up` and `down` adapters are synchronous. They receive
+   `{ payload, identity }` for an Actor command and `{ payload }` for a
+   trusted command. Either adapter can return `AdapterRefused` from the SDK
+   for valid input outside the destination contract’s supported range. After
+   validating the source command, replay records the receiving release’s
+   unsupported outcome and advances. Missing adapters, unexpected failures and invalid output
    still stop replay. A new contract absent from that release also records a
    release-local unsupported outcome.
    Do not treat successful SystemSpec acceptance as evidence of this check.
