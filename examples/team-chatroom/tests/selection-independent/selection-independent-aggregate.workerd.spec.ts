@@ -521,3 +521,136 @@ it('initializes a new non-hosted Organization on first use through its fixed bou
     success: [{ id: 'pro_alicelater' }, { id: 'pro_boblater' }],
   });
 }, 20_000);
+
+/*
+ * 1. Hold a successful new-instance evaluation in the first selection of A.
+ * 2. Advance the publisher and reselect A through B before releasing the reply.
+ * 3. Verify fresh readiness through the new bound, then retry it after a no-op registration.
+ */
+it('refuses a local first-use reply from before an A to B to A catalog change', async () => {
+  const spec = await initializeSelectionSystem(system);
+  const replacement = makeSystemSpec({
+    system: { ...system, aggregates: { team: system.aggregates.team } },
+  });
+  const systemId = getInstanceSystemId();
+  const key = {
+    systemId,
+    aggregateName: 'organization',
+    aggregateVersion: 2,
+    aggregateId: 'beacon',
+  };
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const local = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const source = Effect.runSync(
+    getServiceChain({ key: { systemId, serviceName: 'users' } }),
+  );
+  const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const held = new Set([2, 3]);
+  await holdMaterialization(local, index => held.has(index));
+  const gate = Promise.withResolvers<void>();
+  const evaluate = AggregateVersionRepo.prototype.readEvaluatedCommand;
+  let blocked = false;
+  const spy = vi
+    .spyOn(AggregateVersionRepo.prototype, 'readEvaluatedCommand')
+    .mockImplementation(async function (this: AggregateVersionRepo, input) {
+      const reply = await evaluate.call(this, input);
+      if (
+        !blocked &&
+        this.key.aggregateId === key.aggregateId &&
+        input.aggregateIndex === 1 &&
+        reply.result._tag === 'Success'
+      ) {
+        blocked = true;
+        await gate.promise;
+      }
+      return reply;
+    });
+  try {
+    // 1 — Let the old request prove its actual initial evaluation.
+    const first = repo.readReleaseApi('profiles', 'all').then(
+      value => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    await expect.poll(() => blocked).toBe(true);
+
+    // 2 — The newer update is admitted, but its evaluation stays held in both selections of A.
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            serviceName: 'users',
+            serviceVersion: 1,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: '{"organizationId":"beacon","suffix":"fresh"}',
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    await expect
+      .poll(() => rows(chain, 'selectionAssignments'))
+      .toMatchObject([
+        { inputTag: 'Initial', sourceIndex: 0, destinationIndex: 1 },
+        { inputTag: 'Delta', sourceIndex: 1, destinationIndex: 2 },
+      ]);
+    expect(
+      (await catalog.registerSystemSpec({ spec: replacement })).result._tag,
+    ).toBe('Success');
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    gate.resolve();
+    expect(await first).toMatchObject({
+      error: { code: 'owner-release-not-ready' },
+    });
+
+    // 3 — The stale reply granted nothing. A fresh attempt owes index 2, and a no-op keeps that bound.
+    const newer = await repo.readReleaseApi('profiles', 'all').then(
+      value => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    expect(newer).toMatchObject({
+      error: { cause: { message: 'test selection application held' } },
+    });
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            serviceName: 'users',
+            serviceVersion: 1,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: '{"organizationId":"beacon","suffix":"suffix"}',
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    await expect
+      .poll(() => rows(chain, 'selectionAssignments'))
+      .toMatchObject([
+        { sourceIndex: 0 },
+        { sourceIndex: 1 },
+        { sourceIndex: 2, destinationIndex: 3 },
+      ]);
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    held.delete(2);
+    expect(await repo.readReleaseApi('profiles', 'all')).toMatchObject({
+      _tag: 'Success',
+      success: [{ id: 'pro_alicefresh' }, { id: 'pro_bobfresh' }],
+    });
+    expect(
+      (await repo.readEvaluatedCommand({ aggregateIndex: 3 })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-committed-result-missing' },
+    });
+  } finally {
+    gate.resolve();
+    spy.mockRestore();
+  }
+}, 20_000);
