@@ -8,6 +8,7 @@ import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNa
 import { getServiceChain } from '../../../../packages/system-worker/src/ServiceChain/getServiceChain.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
+import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 afterEach(() => vi.restoreAllMocks());
@@ -23,12 +24,6 @@ it('finishes an admitted invitation refresh after Users closes application admis
   const chain = Effect.runSync(
     getServiceChain({ key: { systemId, ...release } }),
   );
-  const deferAlarm = (storage: DurableObjectStorage) => {
-    const setAlarm = storage.setAlarm.bind(storage);
-    return vi
-      .spyOn(storage, 'setAlarm')
-      .mockImplementation(() => setAlarm(Date.UTC(2100, 0)));
-  };
   await runInDurableObject(catalog, (_, { storage }) => {
     deferAlarm(storage);
   });

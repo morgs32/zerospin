@@ -26,6 +26,7 @@ import { selectionReadinessKey } from '../../../../packages/system-worker/src/Sy
 import { SystemRepo } from '../../../../packages/system-worker/src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
 import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-lifecycle/readRepoStorage.ts';
+import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { profileServiceV2 } from '../selection/profileServiceV2.ts';
 import { subscribedUsersV1 } from '../selection/subscribedUsersV1.ts';
@@ -89,15 +90,8 @@ function makeFixturePin(module: {
   };
 }
 
-function deferCatalogAlarm(storage: DurableObjectStorage) {
-  const setAlarm = storage.setAlarm.bind(storage);
-  return vi
-    .spyOn(storage, 'setAlarm')
-    .mockImplementation(() => setAlarm(Date.UTC(2100, 0)));
-}
-
 function hostedFixture(state: DurableObjectState) {
-  const alarm = deferCatalogAlarm(state.storage);
+  const alarm = deferAlarm(state.storage);
   const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
   const repo = new SystemRepo(state, routing);
   return {
@@ -127,7 +121,7 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
     system: makeSystem({ name: system.name, services, aggregates: {} }),
   });
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -261,7 +255,7 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -358,7 +352,7 @@ it('settles an admitted Aggregate external continuation while its release is fen
   const catalog = exports.SystemRepo.getByName('system');
   const aggregateId = 'draining-organization';
   await runInDurableObject(catalog, (_, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
   });
   expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
@@ -545,7 +539,7 @@ it('serializes the two sibling fences before the last shared stream can stop', a
     }),
   };
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -645,7 +639,7 @@ it('revokes a first-use enrollment delayed before its Aggregate exists', async (
   };
 
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );

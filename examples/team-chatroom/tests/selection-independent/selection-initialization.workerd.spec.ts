@@ -20,6 +20,7 @@ import {
   type IOwnerInitialization,
 } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
 import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-lifecycle/readRepoStorage.ts';
+import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { system } from './system.ts';
@@ -28,13 +29,6 @@ const spec = makeSystemSpec({ system });
 const replacement = makeSystemSpec({
   system: { ...system, aggregates: { team: system.aggregates.team } },
 });
-
-function deferCatalogAlarm(storage: DurableObjectStorage) {
-  const set = storage.setAlarm.bind(storage);
-  vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-    set(Date.UTC(2100, 0)),
-  );
-}
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -115,7 +109,7 @@ it.each([
     await runInDurableObject(
       exports.SystemRepo.getByName('system'),
       async (repo, { storage }) => {
-        deferCatalogAlarm(storage);
+        deferAlarm(storage);
         expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
           'Success',
         );
@@ -156,7 +150,7 @@ it('removes only the superseded local attempt checkpoints when registering a rep
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
     async (repo, { storage }) => {
-      deferCatalogAlarm(storage);
+      deferAlarm(storage);
       const { kv } = storage;
       expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
         'Success',
@@ -191,7 +185,7 @@ it('removes only the superseded local attempt checkpoints when registering a rep
 it('does not recreate old checkpoints after a successful owner RPC reply outlives local registration', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     const { kv } = storage;
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
@@ -307,7 +301,7 @@ it('reuses the interrupted bound but captures a new obligation for a fresh initi
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
     async (repo, { storage }) => {
-      deferCatalogAlarm(storage);
+      deferAlarm(storage);
       const { kv } = storage;
       expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
         'Success',

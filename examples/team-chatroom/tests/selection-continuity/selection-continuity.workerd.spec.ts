@@ -34,6 +34,7 @@ import {
   initializeSelectionSystem,
   rows,
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
+import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { searchV1 } from './searchV1.ts';
@@ -432,17 +433,10 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
   expect(await rows(chain, 'selectionAssignments')).toEqual(history);
 });
 
-function deferCatalogAlarm(storage: DurableObjectStorage) {
-  const set = storage.setAlarm.bind(storage);
-  vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-    set(Date.UTC(2100, 0)),
-  );
-}
-
 it('registers a new Team for a ready omitted Service even if its earlier sibling is pending', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     const earlier = makeSystemSpec({
       system: makeSystem({
         name: system.name,
@@ -514,7 +508,7 @@ it('registers a new Organization for its ready omitted sibling when the earlier 
   const catalog = exports.SystemRepo.getByName('system');
   const { releases } = system.aggregates.organization;
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     const earlier = makeSystemSpec({
       system: makeSystem({
         ...system,
@@ -592,7 +586,7 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   const spec = makeSystemSpec({ system });
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -602,7 +596,7 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     getServiceChain({ key: { ...release, systemId: getInstanceSystemId() } }),
   );
   await runInDurableObject(chain, (_, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
   });
   const command = {
     ...release,
@@ -764,7 +758,7 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
   const spec = makeSystemSpec({ system });
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -783,7 +777,7 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
   );
   for (const repo of [chain, peer]) {
     await runInDurableObject(repo, (_, { storage }) => {
-      deferCatalogAlarm(storage);
+      deferAlarm(storage);
     });
   }
   const command = {
@@ -926,7 +920,7 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     release: team,
   };
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
+    deferAlarm(storage);
     const gap = makeSystemSpec({
       system: makeSystem({
         ...publisherOnly,
