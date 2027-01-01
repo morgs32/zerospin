@@ -2,7 +2,8 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import { getOwnerReleaseWorkerName } from '@zerospin/core/system/ownerReleaseDeployment';
+import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -14,13 +15,18 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts';
+import { pendingHostedAttemptPrefix } from '../../../../packages/system-worker/src/SystemRepo/hostedPlacement.ts';
 import { SystemRepo } from '../../../../packages/system-worker/src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
 import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-lifecycle/readRepoStorage.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { profileServiceV2 } from '../selection/profileServiceV2.ts';
+import { subscribedUsersV1 } from '../selection/subscribedUsersV1.ts';
 
+import { directoryOrganizationV2 } from './directoryOrganizationV2.ts';
+import { subscribedDirectoryOrganizationV3 } from './subscribedDirectoryOrganizationV3.ts';
 import { system } from './system.ts';
+import { versionPinnedUsersV1 } from './versionPinnedUsersV1.ts';
 
 declare global {
   namespace Cloudflare {
@@ -49,7 +55,7 @@ const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
 const pins = modules.map(module => ({
   ...module,
   installationId: crypto.randomUUID(),
-  versionId: 'v1',
+  versionId: getOwnerReleaseWorkerName('test-system', module.release),
   namespaceIds: { Repo: 'owner' },
 }));
 const begin = {
@@ -69,15 +75,30 @@ afterEach(async () => {
 
 function deferCatalogAlarm(storage: DurableObjectStorage) {
   const setAlarm = storage.setAlarm.bind(storage);
-  vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-    setAlarm(Date.UTC(2100, 0)),
-  );
+  return vi
+    .spyOn(storage, 'setAlarm')
+    .mockImplementation(() => setAlarm(Date.UTC(2100, 0)));
 }
 
 function hostedFixture(state: DurableObjectState) {
-  deferCatalogAlarm(state.storage);
+  const alarm = deferCatalogAlarm(state.storage);
   const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
-  return { routing, repo: new SystemRepo(state, routing) };
+  const repo = new SystemRepo(state, routing);
+  return {
+    repo,
+    alarm,
+    deploy: (input: unknown) =>
+      withEnv(routing, () => repo.hostedDeployment(credential, input)),
+    catalogFixture: {
+      db: repo.db,
+      kv: state.storage.kv,
+      systemId,
+      commitWithRecovery: async (persist: () => void) => persist(),
+      // Settle the catalog transaction with fixture pins. Application calls
+      // exercise release access through the ordinary Workerd bindings.
+      awaitReadiness: async () => [],
+    },
+  };
 }
 
 it('keeps Users open before first enrollment when its consumers are omitted', async () => {
@@ -168,111 +189,152 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
   }
 });
 
-it('refuses a mixed subscription and authored read cycle before changing the hosted catalog', async () => {
-  const catalog = exports.SystemRepo.getByName('system');
+function mixedDependencyCandidates() {
   const { organization: org } = spec.aggregates;
   const { users: publisher } = spec.services;
-  if (!org?.releases[1] || !publisher?.releases[1])
-    expect.fail('Missing fixture releases');
-  const first = { ...org.releases[1], apiMethods: ['members'] };
+  const aggregateV3 = { ...organization, aggregateVersion: 3 };
+  const usersV2 = { ...users, serviceVersion: 2 };
+  const usersV3 = { ...users, serviceVersion: 3 };
+  const moduleV3 = { release: aggregateV3, buildSha256: 'c'.repeat(64) };
+  const moduleUsersV2 = { release: usersV2, buildSha256: 'e'.repeat(64) };
+  const mixedModules = [...modules, moduleV3, moduleUsersV2];
+  const subscription = org!.releases[1]!.subscriptions!.memberProfilePublisher!;
+  const subscribedAggregate = {
+    ...org!.releases[1]!,
+    version: 3,
+    rebuildFrom: 2,
+    apiMethods: ['profiles'],
+    subscriptions: {
+      memberProfilePublisher: { ...subscription, serviceVersion: 2 },
+    },
+  };
+  const subscribedUsers = {
+    ...publisher!.releases[1]!,
+    version: 2,
+    branchFrom: 1,
+  };
   const body = {
     ...spec,
     aggregates: {
-      organization: { ...org, releases: { ...org.releases, 1: first } },
+      organization: {
+        ...org!,
+        releases: { ...org!.releases, 3: subscribedAggregate },
+      },
+    },
+    services: {
+      users: {
+        ...publisher!,
+        releases: { ...publisher!.releases, 2: subscribedUsers },
+      },
     },
   };
+  const grant = { ...aggregateV3, methods: ['profiles'] as const };
   const cyclicBody = {
     ...body,
     services: {
       users: {
-        ...publisher,
+        ...publisher!,
         releases: {
-          1: {
-            ...publisher.releases[1],
-            aggregateApiGrants: [
-              { ...organization, methods: ['members'] as const },
-            ],
-          },
+          ...publisher!.releases,
+          2: { ...subscribedUsers, aggregateApiGrants: [grant] },
         },
       },
     },
   };
   const cyclic = { ...cyclicBody, hash: hashSystemSpec(cyclicBody) };
-  const servingBody = { ...body, aggregates: {} };
-  const serving = { ...servingBody, hash: hashSystemSpec(servingBody) };
   const pendingSpec = { ...body, hash: hashSystemSpec(body) };
-  const plainOrganization = {
-    ...org,
-    releases: {
-      1: {
-        name: organization.aggregateName,
-        version: organization.aggregateVersion,
-        apiMethods: ['members'],
-        actors: {},
-        contracts: {},
-        models: {},
-        trustedContracts: {},
-        external: {},
-      },
-    },
-    modelVersions: {},
-    actorVersions: {},
-    contractVersions: {},
-  };
+  const { subscriptions: _subscriptions, ...plainAggregate } =
+    subscribedAggregate;
   const readOnlyBody = {
     ...cyclicBody,
-    aggregates: { organization: plainOrganization },
+    aggregates: {
+      organization: {
+        ...org!,
+        releases: { ...org!.releases, 3: plainAggregate },
+      },
+    },
   };
   const readOnly = { ...readOnlyBody, hash: hashSystemSpec(readOnlyBody) };
-  const readFromV2Body = {
-    ...readOnlyBody,
+  const mismatchedPinBody = {
+    ...body,
     services: {
       users: {
-        ...publisher,
+        ...body.services.users,
         releases: {
-          1: publisher.releases[1],
-          2: {
-            ...cyclicBody.services.users.releases[1],
-            version: 2,
-            rebuildFrom: 1,
+          ...body.services.users.releases,
+          3: {
+            ...subscribedUsers,
+            version: 3,
+            branchFrom: 2,
+            aggregateApiGrants: [grant],
           },
         },
       },
     },
   };
-  const readFromV2 = {
-    ...readFromV2Body,
-    hash: hashSystemSpec(readFromV2Body),
+  const mismatchedPin = {
+    ...mismatchedPinBody,
+    hash: hashSystemSpec(mismatchedPinBody),
   };
-  const v2Module = { ...modules[1], release: { ...users, serviceVersion: 2 } };
   const cycle =
-    'Executable release dependency cycle: Aggregate organization@1 -[subscription]-> Service users@1 -[read]-> Aggregate organization@1.';
-  await runInDurableObject(catalog, async (_, state) => {
-    const { repo, routing } = hostedFixture(state);
-    const deploy = (input: unknown) =>
-      withEnv(routing, () => repo.hostedDeployment(credential, input));
-    await repo.awaitStartup();
-    // Install a reduced baseline without booting the fixture's full-spec owner
-    // Worker. Inspection below still uses SystemRepo's real deployment boundary.
-    const install = (input: unknown) =>
-      hostedDeployment({
-        command: decodeHostedDeployment(input),
-        db: repo.db,
-        kv: state.storage.kv,
-        systemId,
-        commitWithRecovery: async persist => persist(),
-        awaitReadiness: async () => [],
-      });
+    'Executable release dependency cycle: Aggregate organization@3 -[subscription]-> Service users@2 -[read]-> Aggregate organization@3.';
+  return {
+    aggregateV3,
+    usersV3,
+    mixedModules,
+    cyclic,
+    pendingSpec,
+    readOnly,
+    mismatchedPin,
+    cycle,
+  };
+}
+
+it('refuses a mixed subscription and authored read cycle before changing the hosted catalog', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const {
+    usersV3,
+    mixedModules,
+    cyclic,
+    pendingSpec,
+    readOnly,
+    mismatchedPin,
+    cycle,
+  } = mixedDependencyCandidates();
+  const cycleAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  const pendingAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const cycleBegin = {
+    ...begin,
+    ...cycleAttempt,
+    expectedServingOrder: 1,
+    expectedCatalogOrder: 1,
+    spec: readOnly,
+    modules: mixedModules,
+  };
+  const servingBefore = await runInDurableObject(catalog, async (_, state) => {
+    const { repo, deploy, catalogFixture } = hostedFixture(state);
+    expect(await deploy(begin)).toEqual({ status: 'ready' });
     expect(
-      await install({ ...begin, spec: serving, modules: [modules[1]] }),
-    ).toMatchObject({ status: 'ready' });
-    expect(await install({ ...commit, pins: [pins[1]] })).toMatchObject({
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment(commit),
+      }),
+    ).toMatchObject({
       outcome: 'activated',
     });
+    // Both proposed releases are new. Without the pending subscription edge,
+    // the same authored return candidate must pass preflight.
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: cycleBegin.spec,
+        modules: cycleBegin.modules,
+      }),
+    ).toMatchObject({ status: 'inspected' });
     const storage = readRepoStorage(state.storage);
     const servingBefore = await deploy({ action: 'read' });
     expect(
-      await deploy({ action: 'inspect', spec: cyclic, modules }),
+      await deploy({ action: 'inspect', spec: cyclic, modules: mixedModules }),
     ).toMatchObject({
       status: 'incompatible',
       reason: cycle,
@@ -281,7 +343,7 @@ it('refuses a mixed subscription and authored read cycle before changing the hos
       _tag: 'Failure',
       failure: {
         code: 'system-spec-invalid',
-        message: expect.stringContaining('cycle'),
+        message: cycle,
       },
     });
     expect(readRepoStorage(state.storage)).toEqual(storage);
@@ -291,33 +353,333 @@ it('refuses a mixed subscription and authored read cycle before changing the hos
     expect(
       await deploy({
         ...begin,
-        attemptId: crypto.randomUUID(),
-        acceptanceOrder: 2,
+        ...pendingAttempt,
         expectedServingOrder: 1,
         expectedCatalogOrder: 1,
         spec: pendingSpec,
+        modules: mixedModules,
       }),
     ).toMatchObject({ status: 'ready' });
     const withPending = readRepoStorage(state.storage);
     expect(
       await deploy({
         action: 'inspect',
-        spec: readFromV2,
-        modules: [modules[1], modules[2], v2Module],
+        spec: mismatchedPin,
+        modules: [
+          ...mixedModules,
+          { release: usersV3, buildSha256: 'f'.repeat(64) },
+        ],
       }),
     ).toMatchObject({ status: 'inspected' });
     expect(
       await deploy({
         action: 'inspect',
         spec: readOnly,
-        modules: [modules[1], modules[2]],
+        modules: mixedModules,
       }),
     ).toMatchObject({ status: 'incompatible', reason: cycle });
     expect(readRepoStorage(state.storage)).toEqual(withPending);
     expect(await deploy({ action: 'read' })).toEqual(servingBefore);
+    return servingBefore;
+  });
+
+  await evictDurableObject(catalog);
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, deploy } = hostedFixture(state);
+    const withPending = readRepoStorage(state.storage);
+    const alarm = await state.storage.getAlarm();
+    expect(await deploy(cycleBegin)).toEqual({
+      status: 'incompatible',
+      reason: cycle,
+    });
+    expect(await deploy({ action: 'receipt', ...cycleAttempt })).toEqual({
+      status: 'pending',
+    });
+    expect(readRepoStorage(state.storage)).toEqual(withPending);
+    expect(await state.storage.getAlarm()).toBe(alarm);
+    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
+    expect(await deploy({ action: 'receipt', ...attempt })).toMatchObject({
+      status: 'complete',
+      outcome: 'activated',
+      servingOrder: 1,
+    });
+    expect(
+      await deploy({
+        ...begin,
+        ...pendingAttempt,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        spec: pendingSpec,
+        modules: mixedModules,
+      }),
+    ).toEqual({ status: 'ready' });
     expect((await repo.getExecutableOwnerSpec(users)).result).toMatchObject({
       _tag: 'Success',
-      success: { hash: serving.hash },
+      success: { hash: spec.hash },
     });
+  });
+
+  const publisher = system.services.users.releases[1];
+  const api = getNativeSystemApi(systemId);
+  const read = api.executeServiceQuery({
+    ...users,
+    query: makeQueryDbVersion(publisher).findMany(publisher.models.profile),
+  });
+  expect(await Effect.runPromise(read)).toEqual([]);
+  expect(
+    await Effect.runPromise(
+      api.executeServiceCommand(publisher, {
+        contractName: 'saveProfile',
+        payload: { userId: 'alice', organizationId: 'acme', username: 'Alice' },
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alice' }]);
+});
+
+it('rechecks a changed dependency graph at guarded hosted acceptance and keeps omitted releases executable', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const { aggregateV3, mixedModules, pendingSpec, readOnly, cycle } =
+    mixedDependencyCandidates();
+  const pendingAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const returnAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  const expectedOrders = { expectedServingOrder: 1, expectedCatalogOrder: 1 };
+  const pendingBegin = {
+    ...begin,
+    ...pendingAttempt,
+    ...expectedOrders,
+    spec: pendingSpec,
+    modules: mixedModules,
+  };
+  const returnBegin = {
+    ...begin,
+    ...returnAttempt,
+    ...expectedOrders,
+    spec: readOnly,
+    modules: mixedModules,
+  };
+  const candidatePins = [
+    ...pins,
+    ...mixedModules.slice(modules.length).map(module => ({
+      ...module,
+      installationId: crypto.randomUUID(),
+      versionId: getOwnerReleaseWorkerName('test-system', module.release),
+      namespaceIds: { Repo: 'owner' },
+    })),
+  ];
+  const pendingCommit = {
+    action: 'commit',
+    ...pendingAttempt,
+    pins: candidatePins,
+  };
+
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, deploy, alarm, catalogFixture } = hostedFixture(state);
+    expect(await deploy(begin)).toEqual({ status: 'ready' });
+    expect(
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment(commit),
+      }),
+    ).toMatchObject({
+      outcome: 'activated',
+    });
+    expect(await deploy(pendingBegin)).toEqual({ status: 'ready' });
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: pendingSpec,
+        modules: mixedModules,
+      }),
+    ).toMatchObject({ status: 'inspected' });
+
+    const servingBefore = await deploy({ action: 'read' });
+    const returnKey = pendingHostedAttemptPrefix + returnAttempt.attemptId;
+    let injected: ReturnType<typeof readRepoStorage> | undefined;
+    // Inject a separately valid pending declaration while the acceptance gate
+    // arms recovery. The earlier checks have already seen the acyclic graph.
+    alarm.mockImplementationOnce(async () => {
+      state.storage.kv.put(returnKey, returnBegin);
+      injected = readRepoStorage(state.storage);
+    });
+    await expect(deploy(pendingCommit)).rejects.toThrow(cycle);
+    expect(alarm).toHaveBeenCalledTimes(1);
+    expect(state.storage.kv.get(returnKey)).toEqual(returnBegin);
+    expect(readRepoStorage(state.storage)).toEqual(injected);
+    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
+    expect(await deploy({ action: 'receipt', ...pendingAttempt })).toEqual({
+      status: 'pending',
+    });
+
+    // The injected declaration has a pending identity. Its exact retry settles
+    // through the ordinary failure receipt and releases its dependency edge.
+    const refused = await deploy(returnBegin);
+    expect(refused).toMatchObject({
+      status: 'complete',
+      outcome: 'failed',
+      reason: cycle,
+    });
+    expect(await deploy({ action: 'receipt', ...returnAttempt })).toEqual(
+      refused,
+    );
+    expect(await deploy(returnBegin)).toEqual(refused);
+
+    expect(
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment(pendingCommit),
+      }),
+    ).toMatchObject({ outcome: 'activated', servingOrder: 2 });
+    const omitAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+    expect(
+      await deploy({
+        ...begin,
+        ...omitAttempt,
+        expectedServingOrder: 2,
+        expectedCatalogOrder: 2,
+      }),
+    ).toEqual({ status: 'ready' });
+    expect(
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment({ ...commit, ...omitAttempt }),
+      }),
+    ).toMatchObject({ outcome: 'activated', servingOrder: 4 });
+    expect(
+      (await repo.getExecutableOwnerSpec(aggregateV3)).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { hash: pendingSpec.hash },
+    });
+    const omitted = await deploy({ action: 'read' });
+    expect(omitted).toMatchObject({
+      specHash: spec.hash,
+      pins,
+      servingOrder: 4,
+    });
+    const physical = readRepoStorage(state.storage);
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: readOnly,
+        modules: mixedModules,
+      }),
+    ).toEqual({
+      status: 'incompatible',
+      reason: cycle,
+    });
+    expect(readRepoStorage(state.storage)).toEqual(physical);
+    expect(await deploy({ action: 'read' })).toEqual(omitted);
+  });
+});
+
+it('refuses a pure subscription cycle on a cold SystemRepo before provisioning storage', async () => {
+  const aggregates = {
+    organization: {
+      releases: {
+        2: directoryOrganizationV2,
+        3: subscribedDirectoryOrganizationV3,
+      },
+    },
+  };
+  const cyclic = makeSystemSpec({
+    system: makeSystem({
+      name: system.name,
+      aggregates,
+      services: { users: { releases: { 1: subscribedUsersV1 } } },
+    }),
+  });
+  const acyclic = makeSystemSpec({
+    system: makeSystem({
+      name: system.name,
+      aggregates,
+      services: { users: { releases: { 1: versionPinnedUsersV1 } } },
+    }),
+  });
+  const incumbent = spec.aggregates.organization!;
+  const authoredBody = {
+    ...spec,
+    aggregates: {
+      organization: {
+        ...incumbent,
+        releases: {
+          1: {
+            ...incumbent.releases[1]!,
+            aggregateApiGrants: [{ ...branch, methods: ['profiles'] }],
+          },
+          2: {
+            ...incumbent.releases[2]!,
+            aggregateApiGrants: [{ ...organization, methods: ['profiles'] }],
+          },
+        },
+      },
+    },
+  };
+  const authoredCycle = { ...authoredBody, hash: hashSystemSpec(authoredBody) };
+  const candidateModules = [
+    modules[0],
+    modules[1],
+    {
+      release: { ...organization, aggregateVersion: 3 },
+      buildSha256: 'c'.repeat(64),
+    },
+  ];
+  const reason =
+    'Executable release dependency cycle: Aggregate organization@3 -[subscription]-> Service users@1 -[subscription]-> Aggregate organization@3.';
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, deploy } = hostedFixture(state);
+    const readPhysical = () => ({
+      schema: state.storage.sql
+        .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+        .toArray(),
+      changes: state.storage.sql.exec('SELECT total_changes()').one(),
+      markers: Array.from(state.storage.kv.list()),
+    });
+    const physicalBefore = readPhysical();
+    const alarmBefore = await state.storage.getAlarm();
+    expect(physicalBefore.schema).toEqual([]);
+    const servingBefore = await deploy({ action: 'read' });
+
+    expect((await repo.preflightDeployment(acyclic)).result).toMatchObject({
+      _tag: 'Success',
+    });
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: acyclic,
+        modules: candidateModules,
+      }),
+    ).toMatchObject({ status: 'inspected' });
+
+    // The two Organization releases read each other. Their subscriptions lead
+    // to Users, whose declaration has no return edge to either Organization.
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: authoredCycle,
+        modules,
+      }),
+    ).toMatchObject({ status: 'inspected' });
+
+    expect((await repo.preflightDeployment(cyclic)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-invalid', message: reason },
+    });
+    const request = { spec: cyclic, modules: candidateModules };
+    expect(await deploy({ action: 'inspect', ...request })).toEqual({
+      status: 'incompatible',
+      reason,
+    });
+    expect(await deploy({ ...begin, ...request })).toEqual({
+      status: 'incompatible',
+      reason,
+    });
+    expect(await deploy({ action: 'receipt', ...attempt })).toEqual({
+      status: 'pending',
+    });
+    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
+    expect(readPhysical()).toEqual(physicalBefore);
+    expect(await state.storage.getAlarm()).toBe(alarmBefore);
   });
 });

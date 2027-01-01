@@ -168,7 +168,9 @@ function checkHostedCandidate(
   for (const { release, buildSha256 } of retainedOwners) {
     const submitted = builds.get(hostedPlacement(release));
     if (submitted && submitted.buildSha256 !== buildSha256) {
-      return `Cannot change accepted release ${ownerLabel(release)}. Bump its version.`;
+      return {
+        reason: `Cannot change accepted release ${ownerLabel(release)}. Bump its version.`,
+      };
     }
   }
   const currentPins = readHostedPins(kv, readHostedServing(kv).specHash);
@@ -181,12 +183,17 @@ function checkHostedCandidate(
       submitted.buildSha256 !== buildSha256
     ) {
       const change = submitted ? 'replace' : 'remove';
-      return `Cannot ${change} Agent ${release.agentName} on ${ownerLabel(release)}.`;
+      return {
+        reason: `Cannot ${change} Agent ${release.agentName} on ${ownerLabel(release)}.`,
+      };
     }
   }
   const pinned = readHostedPins(kv, spec.hash);
   if (pinned.length && !matchesPinnedBuilds(modules, pinned)) {
-    return 'The submitted executables differ from the accepted pins for this SystemSpec.';
+    return {
+      reason:
+        'The submitted executables differ from the accepted pins for this SystemSpec.',
+    };
   }
   const compatibility = Effect.runSync(
     preflightAcceptedSystemSpec({
@@ -198,7 +205,16 @@ function checkHostedCandidate(
     }).pipe(Effect.result),
   );
   if (Result.isFailure(compatibility)) {
-    return compatibility.failure.message;
+    const { code, extra, message } = compatibility.failure;
+    return {
+      reason: message,
+      subscriptionCycle:
+        code === 'system-spec-invalid' &&
+        typeof extra === 'object' &&
+        extra !== null &&
+        'cycle' in extra &&
+        Array.isArray(extra.cycle),
+    };
   }
   // A missing KV manifest must never make an accepted Agent look uninstalled.
   const { incumbentSystemSpec, acceptedOwnerReleases } = compatibility.success;
@@ -216,7 +232,10 @@ function checkHostedCandidate(
         retained.get(hostedPlacement(pin.release))?.versionId !== pin.versionId,
     )
   ) {
-    return 'Cannot verify the installed Worker pins for the accepted SystemSpec.';
+    return {
+      reason:
+        'Cannot verify the installed Worker pins for the accepted SystemSpec.',
+    };
   }
   return undefined;
 }
@@ -263,8 +282,10 @@ export async function hostedDeployment(props: {
     };
   }
   if (command.action === 'inspect') {
-    const reason = checkHostedCandidate(db, kv, command);
-    if (reason) return { status: 'incompatible', reason } as const;
+    const refusal = checkHostedCandidate(db, kv, command);
+    if (refusal) {
+      return { status: 'incompatible', reason: refusal.reason } as const;
+    }
     return { status: 'inspected', snapshot: snapshot() } as const;
   }
 
@@ -337,8 +358,15 @@ export async function hostedDeployment(props: {
       return { status: 'retryPreparation' } as const;
     }
     if (!resuming) {
-      const reason = checkHostedCandidate(db, kv, command);
-      if (reason) return fail(reason);
+      const refusal = checkHostedCandidate(db, kv, command);
+      if (refusal) {
+        // A fresh cyclic proposal has no pending attempt to settle. Once begin
+        // has written a pending attempt, keep the ordered receipt on refusal.
+        if (!pending && refusal.subscriptionCycle) {
+          return { status: 'incompatible', reason: refusal.reason } as const;
+        }
+        return fail(refusal.reason);
+      }
       kv.put(pendingKey, command);
     }
     return { status: 'ready' } as const;
@@ -364,8 +392,8 @@ export async function hostedDeployment(props: {
   if (!resuming) {
     // A failed activation may have installed new immutable pins since begin.
     validateHostedBundleManifest(pending);
-    const reason = checkHostedCandidate(db, kv, pending);
-    if (reason) return fail(reason);
+    const refusal = checkHostedCandidate(db, kv, pending);
+    if (refusal) return fail(refusal.reason);
     const prepared = reused
       ? undefined
       : Effect.runSync(prepareHostedCatalog({ db, kv, systemId, spec, pins }));

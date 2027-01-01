@@ -247,8 +247,10 @@ consumer-to-publisher dependency: the subscription alone does not block
 retirement of the consumer. Authored command and read dependencies still apply.
 Deployment preflight checks the exact release graph across retained executable
 releases and pending declarations. It rejects cycles containing a subscription
-edge, including cycles that return through authored dependencies. Catalog
-registration rechecks the decision before accepting the candidate.
+edge, including cycles that return through authored dependencies. A fresh hosted
+begin that finds a cycle leaves storage untouched. An already pending attempt
+settles through the ordered deployment receipt path if a retry finds a cycle.
+Catalog registration rechecks the decision before accepting the candidate.
 
 For rollout steps see [versioning and deployment](/handbook/versioning-and-deployment).
 For a command that committed before interruption, follow
