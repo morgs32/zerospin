@@ -3377,9 +3377,13 @@ it('rejects a retained Team subscription without publisher opt-in before writing
   });
 });
 
-it.each(['changed RAW selection', 'route-based Actor declaration'])(
+it.each([
+  ['changed RAW selection', 'system-spec-version-mismatch'],
+  ['route-based Actor declaration', 'system-spec-invalid'],
+  ['Actor authentication with authored claims', 'system-spec-invalid'],
+] as const)(
   'rejects a retained %s during serving preflight without writes',
-  async format => {
+  async (format, code) => {
     const repo = exports.SystemRepo.getByName('system');
     const candidate = JSON.parse(JSON.stringify(makeSystemSpec({ system })));
     const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
@@ -3393,10 +3397,19 @@ it.each(['changed RAW selection', 'route-based Actor declaration'])(
     candidate.hash = hashSystemSpec(candidate);
     const retained = JSON.parse(JSON.stringify(candidate));
     const operator = retained.services.reservations.actorVersions.operator[1];
-    if (format === 'route-based Actor declaration') {
+    const claimsJsonSchema = Schema.toJsonSchemaDocument(
+      Schema.Struct({
+        identity: Schema.Struct({ userId: Schema.String }),
+        claims: Schema.Struct({ role: Schema.String }),
+        expiresAt: Schema.optionalKey(Schema.Finite),
+      }),
+    );
+    if (format === 'Actor authentication with authored claims') {
+      operator.authentication.claimsJsonSchema = claimsJsonSchema;
+    } else if (format === 'route-based Actor declaration') {
       operator.identity = {
         pattern: '/:userId',
-        claimsJsonSchema: operator.authentication.claimsJsonSchema,
+        claimsJsonSchema,
         identityJsonSchema: Schema.toJsonSchemaDocument(
           Schema.Struct({ userId: Schema.String }),
         ),
@@ -3432,10 +3445,14 @@ it.each(['changed RAW selection', 'route-based Actor declaration'])(
       ).toMatchObject({
         _tag: 'Failure',
         failure: {
-          code:
-            format === 'route-based Actor declaration'
-              ? 'system-spec-invalid'
-              : 'system-spec-version-mismatch',
+          code,
+          ...(format === 'Actor authentication with authored claims'
+            ? {
+                message: expect.stringContaining(
+                  'hash does not match its content',
+                ),
+              }
+            : {}),
         },
       });
       expect(readPreflightState(storage)).toEqual(before);
@@ -3986,7 +4003,7 @@ it.each([
     },
   ],
   [
-    'Actor claims',
+    'Actor credentials',
     '"actor","operator","1"',
     {
       releases: { 3: third },
@@ -3997,7 +4014,7 @@ it.each([
             ...operatorV1,
             authentication: {
               ...operatorV1.authentication!,
-              claimsJsonSchema: { type: 'string' },
+              credentialsJsonSchema: { type: 'string' },
             },
           },
         },

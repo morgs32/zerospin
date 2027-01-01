@@ -108,7 +108,20 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
       receivingRelease,
       command,
     ),
+    ...(request.receivingIdentity === undefined
+      ? {}
+      : { receivingIdentity: request.receivingIdentity }),
   };
+  const needsReceivingIdentity =
+    'actorName' in command &&
+    command.actorAccess?._tag === 'Authorized' &&
+    sourceRequest.receivingActorVersion !== null &&
+    sourceRequest.receivingActorVersion > command.actorVersion &&
+    sourceRequest.receivingContractVersion !== null &&
+    sourceRequest.receivingContractVersion < command.contractVersion;
+  if (request.receivingIdentity !== undefined && !needsReceivingIdentity) {
+    return yield* makeZerospinError('aggregate-replay-adapter-binding-invalid');
+  }
   // The caller's deadline does not cancel Durable Object RPC. Bound the source
   // call independently so a delayed source cannot hold this invocation open.
   const response = yield* Effect.tryPromise({
@@ -127,7 +140,7 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
         ),
     }),
   );
-  return yield* Schema.decodeUnknownEffect(
+  const prepared = yield* Schema.decodeUnknownEffect(
     PreparedAggregateReplayPayloadSchema,
   )(response, { onExcessProperty: 'error' }).pipe(
     mapParseError({
@@ -135,4 +148,14 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
       prefix: 'Invalid Aggregate replay adapter output',
     }),
   );
+  if (
+    (prepared._tag === 'AwaitingReceivingIdentity' &&
+      (!needsReceivingIdentity || request.receivingIdentity !== undefined)) ||
+    (prepared._tag === 'Prepared' &&
+      needsReceivingIdentity &&
+      request.receivingIdentity === undefined)
+  ) {
+    return yield* makeZerospinError('aggregate-replay-adapter-output-invalid');
+  }
+  return prepared;
 });

@@ -1,6 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { prepareCommandSettlement } from '@zerospin/core/contracts/buildCommandContinuation';
 import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
+import { prepareCommandSettlement } from '@zerospin/core/contracts/buildCommandContinuation';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import {

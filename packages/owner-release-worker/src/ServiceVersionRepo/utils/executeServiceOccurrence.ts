@@ -25,7 +25,10 @@ import { applyServiceOutputTx } from './applyServiceOutputTx.js';
 import { evaluateServiceCommand } from './evaluateServiceCommand.js';
 import { prepareServiceOutput } from './prepareServiceOutput.js';
 import type { readServiceOccurrenceTx } from './readServiceOccurrenceTx.js';
-import { resolveServiceExecution } from './resolveServiceExecution.js';
+import {
+  resolveServiceExecution,
+  type IPreparedReceivingServiceFacts,
+} from './resolveServiceExecution.js';
 
 /**
  * ServiceVersionRepo evaluates one command inside the materialization transaction.
@@ -46,6 +49,7 @@ export const executeServiceOccurrence = makeFn(
   mode: 'original' | 'replay',
   preparedReplayInput?: Parameters<typeof resolveServiceExecution>[2],
   originalActorClaims?: Readonly<Record<string, unknown>>,
+  preparedReceivingFacts?: IPreparedReceivingServiceFacts,
 ) {
   const { command } = occurrence;
   if (command.origin === 'subscription') {
@@ -78,6 +82,7 @@ export const executeServiceOccurrence = makeFn(
           executionRelease,
           preparedReplayInput,
           originalActorClaims,
+          preparedReceivingFacts,
         );
         executionContract = execution.executionContract;
         const evaluated = yield* evaluateServiceCommand(

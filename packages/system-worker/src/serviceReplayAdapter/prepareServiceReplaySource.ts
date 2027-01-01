@@ -1,6 +1,7 @@
 import {
   DownFactsSchema,
   prepareDownFacts,
+  PreparedFactFieldsSchema,
   readPreparedFactFields,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
@@ -39,6 +40,7 @@ export const ServiceReplaySourceRequestSchema = Schema.Struct({
   command: Schema.toType(AdmittedServiceOriginalSchema),
   receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
+  receivingIdentity: Schema.optionalKey(PreparedFactFieldsSchema),
 });
 
 export const PreparedServiceReplayInputSchema = Schema.Union([
@@ -49,6 +51,10 @@ export const PreparedServiceReplayInputSchema = Schema.Union([
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+  Schema.Struct({
+    _tag: Schema.Literal('AwaitingReceivingIdentity'),
+    actorClaims: Schema.Record(Schema.String, Schema.Unknown),
   }),
   Schema.Struct({ _tag: Schema.Literal('Unsupported') }),
   Schema.Struct({
@@ -66,7 +72,12 @@ export function prepareServiceReplaySource(
   release: IAnyServiceRelease,
   request: typeof ServiceReplaySourceRequestSchema.Type,
 ) {
-  const { command, receivingContractVersion, receivingActorVersion } = request;
+  const {
+    command,
+    receivingContractVersion,
+    receivingActorVersion,
+    receivingIdentity,
+  } = request;
   const preparation = Effect.gen(function* () {
     yield* validateServiceReplayDecision(command);
     yield* validateContinuationGrant({ release, command });
@@ -89,6 +100,18 @@ export function prepareServiceReplaySource(
     ) {
       return yield* makeZerospinError('service-replay-adapter-source-invalid');
     }
+    const downgrade =
+      receivingContractVersion !== null &&
+      receivingContractVersion < command.contractVersion;
+    const needsReceivingIdentity =
+      downgrade &&
+      actorReplay !== undefined &&
+      receivingActorVersion !== null &&
+      receivingActorVersion > actorReplay.actor.version &&
+      command.actorAccess?._tag === 'Authorized';
+    if (receivingIdentity !== undefined && !needsReceivingIdentity) {
+      return yield* makeZerospinError('service-replay-adapter-request-invalid');
+    }
     if (command.actorAccess?._tag === 'ActorAccessDenied') {
       return { _tag: 'Denied' } as const;
     }
@@ -97,14 +120,17 @@ export function prepareServiceReplaySource(
       actorReplay === undefined
         ? yield* decodeAndAdaptPayload(contract, { command })
         : actorReplay.sourcePayload;
-    const downgrade =
-      receivingContractVersion !== null &&
-      receivingContractVersion < command.contractVersion;
     if (
       downgrade &&
       !resolveContractVersion(contract, receivingContractVersion)
     ) {
       return { _tag: 'Unsupported' } as const;
+    }
+    if (needsReceivingIdentity && receivingIdentity === undefined) {
+      return {
+        _tag: 'AwaitingReceivingIdentity',
+        actorClaims: actorReplay.actorClaims,
+      } as const;
     }
     const downFacts = yield* Effect.result(
       prepareDownFacts({
@@ -129,17 +155,16 @@ export function prepareServiceReplaySource(
     }
     let adaptedPayload = command.payload;
     if (downgrade) {
-      if (
-        actorReplay !== undefined &&
-        (receivingActorVersion === null ||
-          receivingActorVersion > actorReplay.actor.version)
-      ) {
-        // The source Worker cannot run a newer Actor's identity adapter.
-        return yield* makeZerospinError('actor-facts-adapter-missing');
+      if (actorReplay !== undefined && receivingActorVersion === null) {
+        return yield* makeZerospinError(
+          'service-replay-adapter-request-invalid',
+        );
       }
-      const identity = downFacts.success
-        ? readPreparedFactFields(downFacts.success.identity)
-        : actorReplay?.actorClaims.identity;
+      const identityFields = receivingIdentity ?? downFacts.success?.identity;
+      const identity =
+        identityFields === undefined
+          ? actorReplay?.actorClaims.identity
+          : readPreparedFactFields(identityFields);
       const adapted = yield* adaptPayload(contract, {
         fromVersion: command.contractVersion,
         toVersion: receivingContractVersion,

@@ -1,4 +1,10 @@
+import {
+  prepareFactFields,
+  receivingActorFacts,
+} from '@zerospin/core/actor/adaptActorFacts';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -46,11 +52,13 @@ import { testIn } from '../workerdProject.ts';
 
 import { resetBookingClerkPolicy } from './bookingClerkV1.ts';
 import { authenticate, authorize } from './employeeV2.ts';
+import { employeeV3 } from './employeeV3.ts';
 import { extendedReservationsV1 } from './extendedReservationsV1.ts';
 import { extendedReservationsV2 } from './extendedReservationsV2.ts';
 import { historicalReservationsV1 } from './historicalReservationsV1.ts';
 import { historicalReservationsV2 } from './historicalReservationsV2.ts';
 import { operatorV1 } from './operatorV1.ts';
+import { preferencesV1 } from './preferencesV1.ts';
 import { extensionInputs, replayEvaluationsPath } from './reservationsV2.ts';
 import config, { system } from './system.ts';
 
@@ -1454,6 +1462,131 @@ historical(
       expect(
         repo.db.select().from(repo.schema.serviceVersionChainOutbox).all(),
       ).toEqual([]);
+    });
+  },
+);
+
+historical.each(['pinned', 'local'] as const)(
+  'upgrades the Actor identity before downgrading the Service payload (%s)',
+  async placement => {
+    const receivingActor = upgradeActor({
+      from: employeeV3,
+      authentication: {
+        ...employeeV3.authentication,
+        identity: makeIdentity({
+          ...employeeV3.authentication.identity,
+          userId: primitives.text(),
+        }),
+      },
+      up: {
+        identity: ({ employeeId, organizationId }) => ({
+          employeeId,
+          organizationId,
+          userId: employeeId,
+        }),
+      },
+      contracts: { preferences: preferencesV1 },
+      guards: {
+        preferences: ({ access }) =>
+          Effect.gen(function* () {
+            expect(yield* access.team).toBe('billing');
+          }),
+      },
+    });
+    const receivingRelease = upgradeService({
+      branchFrom: historicalReservationsV1,
+      version: 3,
+      actors: { employee: receivingActor },
+    });
+    const row = {
+      ...retained,
+      ...employee,
+      actorVersion: 3,
+      serviceVersion: 2,
+      contractVersion: 2,
+      actorAccess: {
+        _tag: 'Authorized',
+        access: { team: 'billing', name: 'Alice' },
+      },
+      claims: {
+        identity: { employeeId: 'one', organizationId: 'rsv_red' },
+      },
+      commandName: 'preferences',
+      payload: JSON.stringify({
+        employeeId: 'one',
+        book: false,
+        showReservations: false,
+        showName: false,
+      }),
+    } as const;
+    const localSystem = makeSystem({
+      name: 'mixed-service-replay',
+      aggregates: {},
+      services: {
+        reservations: {
+          releases:
+            placement === 'local'
+              ? { 2: historicalReservationsV2, 3: receivingRelease }
+              : { 3: receivingRelease },
+        },
+      },
+    });
+    const request = {
+      command: row,
+      receivingActorVersion: receivingActor.version,
+      receivingContractVersion: preferencesV1.version,
+    };
+    let preparedReplayInput;
+    let preparedReceivingFacts;
+    if (placement === 'pinned') {
+      const original = prepareServiceReplaySource(
+        historicalReservationsV2,
+        request,
+      );
+      assert(original._tag === 'Success');
+      assert(original.value._tag === 'AwaitingReceivingIdentity');
+      preparedReceivingFacts = Effect.runSync(
+        receivingActorFacts({
+          actor: receivingActor,
+          fromVersion: row.actorVersion,
+          original: original.value.actorClaims,
+          originalAccess: row.actorAccess.access,
+        }),
+      );
+      assert(preparedReceivingFacts.identity);
+      const receivingIdentity = prepareFactFields(
+        preparedReceivingFacts.identity,
+      );
+      expect(receivingIdentity).toEqual({
+        employeeId: { value: 'one' },
+        organizationId: { value: 'rsv_red' },
+        userId: { value: 'one' },
+      });
+      const adapted = prepareServiceReplaySource(historicalReservationsV2, {
+        ...request,
+        receivingIdentity,
+      });
+      assert(adapted._tag === 'Success');
+      assert(adapted.value._tag === 'Prepared');
+      preparedReplayInput = adapted.value;
+    }
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
+      const evaluated = await runtime.runPromise(
+        materializeCommandTx(repo.db, {
+          commitWithRecovery: repo.repoAlarms.commitWithRecovery,
+          row,
+          preparedReplayInput,
+          preparedReceivingFacts,
+          serviceRelease: receivingRelease,
+          key: { ...repo.key, serviceVersion: receivingRelease.version },
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, localSystem)),
+      );
+      expect(evaluated).toMatchObject({
+        operations: [],
+        outcome: { _tag: 'Success', finalizedAt: row.outcome.finalizedAt },
+      });
     });
   },
 );

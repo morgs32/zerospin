@@ -175,7 +175,9 @@ export const PayloadFieldDescriptorSchema = Schema.declare(
   { expected: 'Invalid attribute descriptor' },
 );
 const PayloadAdapterSchema = Schema.declare(
-  (input: unknown): input is (props: IPayloadAdapterInput<unknown>) => unknown =>
+  (
+    input: unknown,
+  ): input is (props: IPayloadAdapterInput<unknown>) => unknown =>
     typeof input === 'function',
 );
 const ContractProgramSchema = Schema.declare(
@@ -587,7 +589,10 @@ function upgradeContract(
       program: program ?? previousCallbacks.program,
     },
   );
-  const passthrough = isEqual(contract.payload, next.payload)
+  const passthrough = isEqual(
+    Object.keys(contract.payload).sort(),
+    Object.keys(next.payload).sort(),
+  )
     ? identityPayload
     : undefined;
   const adaptUp = up ?? passthrough;

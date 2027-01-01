@@ -16,10 +16,12 @@ export const decodeAndValidateActorClaims = makeFn(
   if (!actor.authentication || !actor.claimsSchema) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
-  const schema: Schema.Codec<Readonly<Record<string, unknown>>, unknown> =
-    command.origin !== 'session'
-      ? actorIdentityClaims(actor.authentication.identity)
-      : actor.claimsSchema;
+  const schema: Schema.Codec<
+    Readonly<Record<string, unknown>>,
+    unknown
+  > = command.origin !== 'session'
+    ? actorIdentityClaims(actor.authentication.identity)
+    : actor.claimsSchema;
   const claims = yield* Schema.decodeUnknownEffect(schema)(command.claims, {
     onExcessProperty: 'error',
   }).pipe(

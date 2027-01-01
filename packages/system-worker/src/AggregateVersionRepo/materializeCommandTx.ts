@@ -15,6 +15,7 @@ import {
 import * as Effect from 'effect/Effect';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
+import { prepareAggregateReplayInputForRelease } from '../aggregateReplayAdapter/prepareAggregateReplayInputForRelease.js';
 import {
   findRetainedAggregateReplaySource,
   prepareAggregateReplayInput,
@@ -70,12 +71,16 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           originalActorClaims?: Readonly<Record<string, unknown>> | undefined;
           retainedCommand?: never;
           preparedReplayPayload?: never;
+          preparedReceivingFacts?: never;
         }
       | {
           mode: 'replay';
           originalActorClaims?: never;
           retainedCommand: IEvaluatedAggregateCommand | null;
           preparedReplayPayload?: IPreparedAggregateReplayPayload | undefined;
+          preparedReceivingFacts?:
+            | Parameters<typeof executeAggregateCommandTx>[6]
+            | undefined;
         }
     ),
     denied: boolean,
@@ -121,6 +126,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         ? yield* validateAggregateReplayDecision(admitted)
         : undefined;
     let preparedReplayPayload = pinnedInput;
+    let preparedReceivingFacts = props.preparedReceivingFacts;
     if (
       admitted.origin !== 'subscription' &&
       originalOutcome !== undefined &&
@@ -137,26 +143,39 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       if (sourceRelease === undefined) {
         return yield* makeZerospinError('actor-contract-lineage-unsupported');
       }
-      preparedReplayPayload = yield* withCommandEvaluationClock(
-        prepareAggregateReplayInput({
-          release: sourceRelease,
-          request: {
-            command: admitted,
-            receivingActorVersion:
-              'actorName' in admitted
-                ? (aggregateRelease.actors[admitted.actorName]?.version ?? null)
-                : null,
-            receivingContractVersion:
-              findExecutionContract(aggregateRelease, admitted)?.version ??
-              null,
-          },
-          actor:
-            'actorName' in admitted
-              ? listedSource?.actors[admitted.actorName]
-              : undefined,
-        }),
-        originalOutcome.finalizedAt,
+      const receivingActor =
+        'actorName' in admitted
+          ? aggregateRelease.actors[admitted.actorName]
+          : undefined;
+      const receivingContract = findExecutionContract(
+        aggregateRelease,
+        admitted,
       );
+      const prepared = yield* prepareAggregateReplayInputForRelease({
+        command: admitted,
+        release: aggregateRelease,
+        prepare: receivingIdentity =>
+          withCommandEvaluationClock(
+            prepareAggregateReplayInput({
+              release: sourceRelease,
+              request: {
+                command: admitted,
+                receivingActorVersion: receivingActor?.version ?? null,
+                receivingContractVersion: receivingContract?.version ?? null,
+                ...(receivingIdentity === undefined
+                  ? {}
+                  : { receivingIdentity }),
+              },
+              actor:
+                'actorName' in admitted
+                  ? listedSource?.actors[admitted.actorName]
+                  : undefined,
+            }),
+            originalOutcome.finalizedAt,
+          ),
+      });
+      preparedReplayPayload = prepared.prepared;
+      preparedReceivingFacts = prepared.receivingFacts;
     }
     if (
       mode === 'replay' &&
@@ -187,6 +206,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           mode,
           preparedReplayPayload,
           props.originalActorClaims,
+          preparedReceivingFacts,
         );
 
     // 3 — An advanced cursor without the complete evaluated command would

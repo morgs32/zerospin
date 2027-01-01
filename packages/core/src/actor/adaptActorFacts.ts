@@ -13,7 +13,9 @@ import { guardFacts, Unrecorded, UnrecordedFact } from './Unrecorded.ts';
 
 type IActor = IAnyActorRelease<'aggregate'> | IAnyActorRelease<'service'>;
 type IFactRecord = Readonly<Record<string, unknown>>;
-type IFactSchema = Schema.Struct<Readonly<Record<string, Schema.Codec<unknown, unknown>>>>;
+type IFactSchema = Schema.Struct<
+  Readonly<Record<string, Schema.Codec<unknown, unknown>>>
+>;
 
 // Fact names are authored schema keys. Define own properties even when a key
 // is also present on Object.prototype.
@@ -272,7 +274,7 @@ export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
               input: facts.access,
               adapter: adapters?.access,
               record: 'access',
-                  }),
+            }),
     });
   }
   return facts;
@@ -280,18 +282,28 @@ export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
 
 // Symbols cannot cross the source Worker boundary. A recorded null is
 // boxed like any other value and remains distinct from an unrecorded field.
-const PreparedFields = Schema.Record(
+export const PreparedFactFieldsSchema = Schema.Record(
   Schema.String,
   Schema.NullOr(Schema.Struct({ value: Schema.Unknown })),
 );
-export function readPreparedFactFields(fields: typeof PreparedFields.Type) {
-  return mapFactValues(fields, field => field === null ? Unrecorded : field.value);
+export function prepareFactFields(fields: IFactRecord) {
+  return mapFactValues(fields, value =>
+    value === Unrecorded ? null : { value },
+  );
+}
+
+export function readPreparedFactFields(
+  fields: typeof PreparedFactFieldsSchema.Type,
+) {
+  return mapFactValues(fields, field =>
+    field === null ? Unrecorded : field.value,
+  );
 }
 
 export const DownFactsSchema = Schema.Struct({
   actorVersion: VersionSchema,
-  identity: PreparedFields,
-  access: Schema.NullOr(PreparedFields),
+  identity: PreparedFactFieldsSchema,
+  access: Schema.NullOr(PreparedFactFieldsSchema),
 });
 
 /** A pinned older release has no access to the newer Actor's down adapters. */
@@ -318,15 +330,11 @@ export const prepareDownFacts = Effect.fn('prepareDownFacts')(
       original,
       originalAccess,
     });
-    const prepare = (value: unknown) =>
-      value === Unrecorded ? null : { value };
     return {
       actorVersion: receivingActorVersion,
-      identity: mapFactValues(facts.identity, prepare),
+      identity: prepareFactFields(facts.identity),
       access:
-        facts.access === undefined
-          ? null
-          : mapFactValues(facts.access, prepare),
+        facts.access === undefined ? null : prepareFactFields(facts.access),
     };
   },
 );
@@ -341,14 +349,8 @@ export const receivingActorFacts = Effect.fn('receivingActorFacts')(
     originalAccess?: IFactRecord | undefined;
     downFacts?: typeof DownFactsSchema.Type | null;
   }) {
-    const {
-      actor,
-      source,
-      fromVersion,
-      original,
-      originalAccess,
-      downFacts,
-    } = props;
+    const { actor, source, fromVersion, original, originalAccess, downFacts } =
+      props;
     const fields = actor && factSchemas(actor);
     if (!actor || !fields || !original) {
       return { actorClaims: original, identity: undefined, access: undefined };

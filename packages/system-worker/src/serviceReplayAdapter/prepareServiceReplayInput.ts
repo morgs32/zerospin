@@ -1,3 +1,4 @@
+import { PreparedFactFieldsSchema } from '@zerospin/core/actor/adaptActorFacts';
 import { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -29,6 +30,7 @@ const ServiceReplayRequestSchema = Schema.Struct({
   ),
   commandId: ActorCommandSchema.fields.id,
   receivingServiceVersion: VersionSchema,
+  receivingIdentity: Schema.optionalKey(PreparedFactFieldsSchema),
 });
 export type IServiceReplayRequest = typeof ServiceReplayRequestSchema.Type;
 
@@ -94,17 +96,32 @@ export const prepareServiceReplayInput = Effect.fn(
       'service-replay-adapter-source-unavailable',
     );
   }
+  const receivingActorVersion =
+    'actorName' in command
+      ? (receivingRelease.actors[command.actorName] ?? null)
+      : null;
+  const receivingContractVersion = findReplayContractVersion(
+    owner,
+    receivingRelease,
+    command,
+  );
+  const needsReceivingIdentity =
+    'actorName' in command &&
+    command.actorAccess?._tag === 'Authorized' &&
+    receivingActorVersion !== null &&
+    receivingActorVersion > command.actorVersion &&
+    receivingContractVersion !== null &&
+    receivingContractVersion < command.contractVersion;
+  if (request.receivingIdentity !== undefined && !needsReceivingIdentity) {
+    return yield* makeZerospinError('service-replay-adapter-request-invalid');
+  }
   const sourceRequest = {
     command,
-    receivingActorVersion:
-      'actorName' in command
-        ? (receivingRelease.actors[command.actorName] ?? null)
-        : null,
-    receivingContractVersion: findReplayContractVersion(
-      owner,
-      receivingRelease,
-      command,
-    ),
+    receivingActorVersion,
+    receivingContractVersion,
+    ...(request.receivingIdentity === undefined
+      ? {}
+      : { receivingIdentity: request.receivingIdentity }),
   } satisfies typeof ServiceReplaySourceRequestSchema.Type;
   const result = yield* Effect.tryPromise({
     try: async signal => {
@@ -139,13 +156,22 @@ export const prepareServiceReplayInput = Effect.fn(
         Effect.fail(makeZerospinError('service-replay-adapter-source-timeout')),
     }),
   );
-  return yield* Schema.decodeUnknownEffect(PreparedServiceReplayInputSchema)(
-    result,
-    { onExcessProperty: 'error' },
-  ).pipe(
+  const prepared = yield* Schema.decodeUnknownEffect(
+    PreparedServiceReplayInputSchema,
+  )(result, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'service-replay-adapter-output-invalid',
       prefix: 'Invalid Service replay adapter output',
     }),
   );
+  if (
+    (prepared._tag === 'AwaitingReceivingIdentity' &&
+      (!needsReceivingIdentity || request.receivingIdentity !== undefined)) ||
+    (prepared._tag === 'Prepared' &&
+      needsReceivingIdentity &&
+      request.receivingIdentity === undefined)
+  ) {
+    return yield* makeZerospinError('service-replay-adapter-output-invalid');
+  }
+  return prepared;
 });

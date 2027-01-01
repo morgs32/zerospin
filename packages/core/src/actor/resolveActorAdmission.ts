@@ -47,8 +47,10 @@ export const resolveActorAdmission = Effect.fn('resolveActorAdmission')(
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
-    const actor: IAnyAggregateActorRelease | IAnyServiceActorRelease | undefined =
-      release.actors[actorName];
+    const actor:
+      | IAnyAggregateActorRelease
+      | IAnyServiceActorRelease
+      | undefined = release.actors[actorName];
     if (
       actor?.name !== actorName ||
       actor.version !== actorVersion ||

@@ -7,8 +7,8 @@ import type {
   IPatched,
 } from '../../declaration/patchRecord.ts';
 import type { IInferCommandPayload } from '../../models/types.ts';
-import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import type { AdapterRefused } from '../AdapterRefused.ts';
+import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import type { IFailures } from '../failures.ts';
 import type {
   IAggregateOperationDefinitions,
@@ -132,13 +132,19 @@ type ICheckPayloadAdapter<
   DIRECTION extends 'up' | 'down',
   SOURCE,
   DESTINATION,
-> = CALLBACKS extends Record<DIRECTION, (...args: never[]) => infer OUTPUT>
-  ? IAdapterOutputMatches<OUTPUT, DESTINATION> extends true
-    ? unknown
-    : Record<DIRECTION, never>
-  : IAdapterOutputMatches<SOURCE, DESTINATION> extends true
-    ? unknown
-    : Record<DIRECTION, (input: IPayloadAdapterInput<SOURCE>) => DESTINATION | typeof AdapterRefused>;
+> =
+  CALLBACKS extends Record<DIRECTION, (...args: never[]) => infer OUTPUT>
+    ? IAdapterOutputMatches<OUTPUT, DESTINATION> extends true
+      ? unknown
+      : Record<DIRECTION, never>
+    : IAdapterOutputMatches<SOURCE, DESTINATION> extends true
+      ? unknown
+      : Record<
+          DIRECTION,
+          (
+            input: IPayloadAdapterInput<SOURCE>,
+          ) => DESTINATION | typeof AdapterRefused
+        >;
 
 type ISharedInput<
   C extends IContractRelease,
@@ -191,7 +197,9 @@ export function upgradeContract<
       | IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
       | typeof AdapterRefused;
     down?: (
-      props: IPayloadAdapterInput<IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>>,
+      props: IPayloadAdapterInput<
+        IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
+      >,
     ) => IContractInput<C['payload']>['payload'] | typeof AdapterRefused;
     result?: RESULT_SCHEMA;
     operations?: OPERATIONS & IExistingRemovals<C['operations'], OPERATIONS>;

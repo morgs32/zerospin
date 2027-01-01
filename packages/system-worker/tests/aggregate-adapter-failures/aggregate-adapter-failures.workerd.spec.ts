@@ -2784,7 +2784,10 @@ for (const [name, adapter, code] of [
         aggregateId: 'acc_adapter',
         commandName: name === 'missing' ? 'refuseReplay' : 'adaptPayload',
         contractVersion: 2,
-        payload: name === 'missing' ? '{"phase":"program"}' : '{"value":0}',
+        payload:
+          name === 'missing'
+            ? '{"phase":"program","note":null}'
+            : '{"value":0}',
         origin: 'direct',
         aggregateVersion,
         outcome,

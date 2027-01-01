@@ -150,7 +150,10 @@ export function adaptPayload(
         try: () =>
           identity === undefined
             ? adapter({ payload: adapted })
-            : adapter({ payload: adapted, identity: guardFacts(cloneDeep(identity)) }),
+            : adapter({
+                payload: adapted,
+                identity: guardFacts(cloneDeep(identity)),
+              }),
         catch: error =>
           error instanceof UnrecordedFact
             ? AdapterRefused
@@ -160,7 +163,9 @@ export function adaptPayload(
         return yield* Effect.fail(AdapterRefused);
       }
       if (!isPlainObject(result) || Effect.isEffect(result)) {
-        return yield* makeZerospinError('contract-payload-adapter-output-invalid');
+        return yield* makeZerospinError(
+          'contract-payload-adapter-output-invalid',
+        );
       }
       adapted = yield* Schema.decodeUnknownEffect(
         Schema.toType(makeEffectSchema(destination.payload)),

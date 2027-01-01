@@ -2,15 +2,16 @@ import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   adaptActorFacts,
   prepareDownFacts,
+  PreparedFactFieldsSchema,
   readPreparedFactFields,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { AdmittedAggregateOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import {
   isAggregateContract,
@@ -42,6 +43,7 @@ import {
 export const AggregateReplaySourceRequestSchema = Schema.Struct({
   command: Schema.toType(AdmittedAggregateOriginalSchema),
   receivingActorVersion: Schema.NullOr(VersionSchema),
+  receivingIdentity: Schema.optionalKey(PreparedFactFieldsSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
 });
 export type IAggregateReplaySourceRequest =
@@ -91,8 +93,12 @@ export const prepareAggregateReplayInput = Effect.fn(
     actor: IAnyAggregateActorRelease | undefined;
   }) {
     const { release, request, actor } = props;
-    const { command, receivingContractVersion, receivingActorVersion } =
-      request;
+    const {
+      command,
+      receivingContractVersion,
+      receivingActorVersion,
+      receivingIdentity,
+    } = request;
     yield* validateContinuationGrant({ release, command });
     if ('actorName' in command && actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
@@ -140,6 +146,24 @@ export const prepareAggregateReplayInput = Effect.fn(
             originalAccess,
           })
         : undefined;
+    const sourceActorClaims = sourceFacts
+      ? { aggregateId: command.aggregateId, identity: sourceFacts.identity }
+      : null;
+    const payloadMovesDown =
+      receivingContractVersion !== null &&
+      receivingContractVersion < command.contractVersion;
+    const identityMovesUp =
+      actor !== undefined &&
+      receivingActorVersion !== null &&
+      receivingActorVersion > actor.version;
+    if (
+      receivingIdentity !== undefined &&
+      (!payloadMovesDown || !identityMovesUp)
+    ) {
+      return yield* makeZerospinError(
+        'aggregate-replay-adapter-request-invalid',
+      );
+    }
     const downFacts = yield* prepareDownFacts({
       actor,
       original: actorClaims,
@@ -157,21 +181,25 @@ export const prepareAggregateReplayInput = Effect.fn(
       ) {
         return { _tag: 'Refused' } as const;
       }
-      if (
-        actor &&
-        receivingActorVersion !== null &&
-        receivingActorVersion > actor.version
-      ) {
-        return yield* makeZerospinError('actor-facts-adapter-missing');
+      let identity =
+        downFacts !== null
+          ? readPreparedFactFields(downFacts.identity)
+          : sourceFacts?.identity;
+      if (identityMovesUp && sourceActorClaims !== null) {
+        if (receivingIdentity !== undefined) {
+          identity = readPreparedFactFields(receivingIdentity);
+        } else {
+          return {
+            _tag: 'AwaitingReceivingIdentity',
+            actorClaims: sourceActorClaims,
+          } as const;
+        }
       }
       const payload = yield* adaptPayload(contract, {
         fromVersion: command.contractVersion,
         toVersion: receivingContractVersion,
         payload: sourcePayload,
-        identity:
-          downFacts !== null
-            ? readPreparedFactFields(downFacts.identity)
-            : sourceFacts?.identity,
+        identity,
       });
       adaptedPayload = yield* encodePayload(contract, {
         version: receivingContractVersion,
@@ -181,12 +209,7 @@ export const prepareAggregateReplayInput = Effect.fn(
     return {
       _tag: 'Prepared',
       adaptedPayload,
-      actorClaims: sourceFacts
-        ? {
-            aggregateId: command.aggregateId,
-            identity: sourceFacts.identity,
-          }
-        : null,
+      actorClaims: sourceActorClaims,
       downFacts,
       sourceHasExtension: Object.is(
         release.extensions[command.commandName]?.source,
