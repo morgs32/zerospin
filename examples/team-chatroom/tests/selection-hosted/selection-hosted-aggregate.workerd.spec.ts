@@ -1374,8 +1374,39 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
     const captures: { id: string; through: number; bindingVersion: number }[] =
       [];
     let oldReplyHeld = false;
+    const beaconCatchups: {
+      through: number | undefined;
+      succeeded: boolean | undefined;
+    }[] = [];
     const evaluationRouting = new Proxy(consumerOwner, {
       get(binding, method) {
+        if (method === 'catchupAggregateCommands') {
+          const catchup: typeof consumerOwner.catchupAggregateCommands = async (
+            key,
+            through,
+          ) => {
+            if (key.aggregateId !== beacon.aggregateId) {
+              return binding.catchupAggregateCommands(key, through);
+            }
+            const attempt: (typeof beaconCatchups)[number] = {
+              through,
+              succeeded: undefined,
+            };
+            beaconCatchups.push(attempt);
+            try {
+              const reply = await binding.catchupAggregateCommands(
+                key,
+                through,
+              );
+              attempt.succeeded = reply.result._tag === 'Success';
+              return reply;
+            } catch (error) {
+              attempt.succeeded = false;
+              throw error;
+            }
+          };
+          return catchup;
+        }
         if (method === 'readAggregateEvaluatedCommand') {
           const readEvaluation: typeof consumerOwner.readAggregateEvaluatedCommand =
             async (key, position) => {
@@ -1733,6 +1764,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       const beforeRequiredReplay = (
         await beaconRepo.materializationFaultState()
       ).refused.filter(index => index === 2).length;
+      const beforeCatchup = beaconCatchups.length;
       expect(
         (
           await api.executeAggregateQuery({
@@ -1748,8 +1780,13 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       expect(
         (await beaconRepo.materializationFaultState()).refused.filter(
           index => index === 2,
-        ),
-      ).toHaveLength(beforeRequiredReplay + 1);
+        ).length,
+      ).toBeGreaterThan(beforeRequiredReplay);
+      // AggregateChain can also push the finalized suffix on its own alarm.
+      // Count only the readiness pull to prove this query reached the held replay.
+      expect(beaconCatchups.slice(beforeCatchup)).toEqual([
+        { through: 2, succeeded: false },
+      ]);
       expect(
         (await successorEvaluation.readEvaluatedCommand({ aggregateIndex: 2 }))
           .result,
