@@ -134,7 +134,11 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
   const readBounds = () =>
     runInDurableObject(publisher, (_, { storage: { kv } }) =>
       [users, search].map(binding =>
-        readSelectionReadinessBound(binding, { kv, initializationId }),
+        readSelectionReadinessBound(binding, {
+          kv,
+          initializationId,
+          publisherVersion: binding.aggregateVersion,
+        }),
       ),
     );
   const bounds = [

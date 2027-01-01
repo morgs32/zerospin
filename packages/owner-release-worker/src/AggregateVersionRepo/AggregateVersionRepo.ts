@@ -651,6 +651,7 @@ export class AggregateVersionRepo
             readSelectionReadinessBound(props.binding, {
               kv: this.ctx.storage.kv,
               initializationId,
+              publisherVersion: this.key.aggregateVersion,
             })
             ? this[prepareRepoStartup]()
             : this.activate();
@@ -722,6 +723,7 @@ export class AggregateVersionRepo
               kv: this.ctx.storage.kv,
               subscription: props,
               binding: declared,
+              publisherVersion: this.key.aggregateVersion,
             });
             return yield* this.#selectionFanout.catchup(
               declared,

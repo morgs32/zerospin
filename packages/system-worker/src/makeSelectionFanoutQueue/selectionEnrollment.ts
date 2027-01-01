@@ -68,13 +68,14 @@ type IEnrollment = {
 function captureReadiness(
   kv: SyncKvStorage | undefined,
   subscription: { initializationId?: string },
+  publisherVersion: number,
 ) {
   const { initializationId } = subscription;
   if (initializationId === undefined) return undefined;
   if (!kv) {
     throw new Error('Selection readiness requires durable publisher storage');
   }
-  return { kv, initializationId };
+  return { kv, initializationId, publisherVersion };
 }
 
 export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
@@ -84,8 +85,13 @@ export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
       | IAggregateSelectionSubscription
       | IServiceSelectionSubscription;
     binding: typeof SelectionBindingSchema.Type;
+    publisherVersion: number;
   }) {
-    const capture = captureReadiness(props.kv, props.subscription);
+    const capture = captureReadiness(
+      props.kv,
+      props.subscription,
+      props.publisherVersion,
+    );
     if (!capture) return undefined;
     const bound = readSelectionReadinessBound(props.binding, capture);
     if (!bound || bound.selectedThrough > bound.materializedThrough) {
@@ -164,7 +170,7 @@ export const subscribeAggregateSelection = Effect.fn(
       getRelease(),
       readSourceIndex,
       aggregateSelectionWhere,
-      captureReadiness(kv, lookup.subscription),
+      captureReadiness(kv, lookup.subscription, lookup.key.aggregateVersion),
     ),
   );
 });
@@ -238,7 +244,7 @@ export const subscribeServiceSelection = Effect.fn(
       getRelease(),
       readSourceIndex,
       serviceSelectionWhere,
-      captureReadiness(kv, lookup.subscription),
+      captureReadiness(kv, lookup.subscription, lookup.key.serviceVersion),
     ),
   );
 });
