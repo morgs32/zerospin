@@ -1,9 +1,13 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
-import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
+import type { IDb, IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
-import { encodeError, makeZerospinError } from '@zerospin/error';
+import {
+  encodeError,
+  makeZerospinError,
+  type IAnyError,
+} from '@zerospin/error';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { captureSelectionChanges } from '@zerospin/system-worker/makeSelectionFanoutQueue/captureSelectionChanges';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
@@ -34,6 +38,14 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     props: {
       row: IServiceCommandOccurrence;
       serviceRelease: IAnyServiceRelease;
+      captureMemberships?:
+        | ((
+            tx: Pick<IDb, 'query'>,
+            through: number,
+            operations: readonly { operationName: string }[],
+          ) => Effect.Effect<void, IAnyError>)
+        | undefined;
+
       key: { systemId: string; serviceName: string; serviceVersion: number };
     } & (
       | {
@@ -57,11 +69,19 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     const occurrence = yield* readServiceOccurrenceTx(tx, row, key, mode);
     if (occurrence === undefined) return;
     if (mode === 'replay' && retainedCommand !== null) {
-      return yield* restoreEvaluatedCommandTx(tx, {
+      const restored = yield* restoreEvaluatedCommandTx(tx, {
         occurrence,
         serviceRelease,
         retainedCommand,
       });
+      if (props.captureMemberships) {
+        yield* props.captureMemberships(
+          tx,
+          restored.serviceIndex,
+          restored.operations,
+        );
+      }
+      return restored;
     }
 
     const denied =
@@ -105,6 +125,13 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     // leave no way to publish after a restart.
     const command = yield* makeEvaluatedServiceCommand(occurrence, execution);
     yield* retainChanges;
+    if (props.captureMemberships) {
+      yield* props.captureMemberships(
+        tx,
+        command.serviceIndex,
+        command.operations,
+      );
+    }
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );

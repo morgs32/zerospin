@@ -37,6 +37,9 @@ export const initializeAggregatePredecessor = Effect.fn(
     commitWithRecovery: Parameters<
       typeof replayCommand
     >[0]['commitWithRecovery'];
+    captureMemberships?: Parameters<
+      typeof replayCommand
+    >[0]['captureMemberships'];
     prepareReplayPayload: Parameters<
       typeof replayCommand
     >[0]['prepareReplayPayload'];
@@ -114,6 +117,7 @@ export const initializeAggregatePredecessor = Effect.fn(
         db,
         key,
         execution,
+        captureMemberships: props.captureMemberships,
         commitWithRecovery,
         prepareReplayPayload,
       });

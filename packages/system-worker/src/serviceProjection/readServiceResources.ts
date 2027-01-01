@@ -19,7 +19,7 @@ export const readServiceResources = Effect.fn('readServiceResources')(
     actor: IAnyServiceActorRelease,
     identity: Readonly<Record<string, unknown>>,
   ) {
-    if (actor.ownerWide) {
+    if (actor.ownerWide || (actor.membership && !actor.session)) {
       yield* validateActorIdentity({ actor, identity });
       return [];
     }

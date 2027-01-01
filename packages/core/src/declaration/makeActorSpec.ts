@@ -25,6 +25,7 @@ export function makeActorSpec(
           },
         }
       : {}),
+    ...(actor.membership ? { membership: actor.membership } : {}),
     ...(actor.subscribable ? { subscribable: true } : {}),
     ...(actor.accessSchema
       ? {
