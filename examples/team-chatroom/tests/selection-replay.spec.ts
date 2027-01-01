@@ -876,7 +876,7 @@ describe('Search directory replay after repinning Team', () => {
           histories.set(key.serviceVersion, history);
         }
 
-        // 3 — Reopened views retain the rows selected by their own pins.
+        // 3 — Reconstructed views retain the rows selected by their own pins.
         for (const [release, expected] of [
           [earlier, [late, returned]],
           [current, replacement],
