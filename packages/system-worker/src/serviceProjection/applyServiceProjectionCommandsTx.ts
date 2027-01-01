@@ -51,7 +51,7 @@ export function applyServiceProjectionCommandsTx<E, R>(
 ) {
   const readResources = props.readResources.bind(props);
   const publish = props.publish.bind(props);
-  const { rows, serviceRelease, key } = props;
+  const { rows, serviceRelease, key, observe } = props;
   return Effect.gen(function* () {
     const { materializationHead, exposedCommandOutbox } =
       serviceProjectionDbConfig.schema;
@@ -121,7 +121,7 @@ export function applyServiceProjectionCommandsTx<E, R>(
         });
       }
 
-      const authorized = props.observe ? yield* props.observe(command) : true;
+      const authorized = observe ? yield* observe(command) : true;
 
       // 3 — Denial clears the selection while keeping all materialized rows.
       // Regrant compares the full selection against the empty graph.

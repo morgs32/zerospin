@@ -42,16 +42,20 @@ export const captureServiceSnapshot = Effect.fn(
     request: IServiceSnapshotRequest;
   } & (
     | {
+        publishThrough?: never;
         readOwnerHead: (db: IDb) => {
           serviceIndex: number;
           dispositionChainHash: string;
         };
       }
-    | { publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown> }
+    | {
+        readOwnerHead?: never;
+        publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown>;
+      }
   ),
 ) {
   // 1 — Check the exact Session lock independently of the Repo identity.
-  const { key, db, request } = props;
+  const { key, db, request, readOwnerHead, publishThrough } = props;
   if (
     request.serviceSessionLock.actorName !== key.actorName ||
     request.serviceSessionLock.actorVersion !== key.actorVersion ||
@@ -85,8 +89,7 @@ export const captureServiceSnapshot = Effect.fn(
   // 2 — Filter to admitted models inside the same read as the head.
   const captured = yield* makeTx('ServiceProjection.captureSnapshotTx')(
     function* (tx: ITx) {
-      const ownerHead =
-        'readOwnerHead' in props ? props.readOwnerHead(tx) : undefined;
+      const ownerHead = readOwnerHead?.(tx);
       const table = serviceProjectionDbConfig.schema.materializationHead;
       const state =
         ownerHead === undefined
@@ -117,8 +120,8 @@ export const captureServiceSnapshot = Effect.fn(
 
   // 3 — A stateless read has no Actor history or Node prefix to recover.
   let resolvedThrough = 0;
-  if ('publishThrough' in props) {
-    yield* props.publishThrough(captured.serviceIndex).pipe(
+  if (publishThrough) {
+    yield* publishThrough(captured.serviceIndex).pipe(
       Effect.mapError(error =>
         makeZerospinError({
           code: 'projection-history-publication-failed',

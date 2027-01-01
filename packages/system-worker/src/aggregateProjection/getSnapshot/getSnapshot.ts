@@ -25,8 +25,12 @@ type IAggregateSnapshotCheckpoint = {
 };
 
 type ISnapshotProps = { db: IDb } & (
-  | { readOwnerHead: (db: IDb) => IAggregateSnapshotCheckpoint }
   | {
+      readOwnerHead: (db: IDb) => IAggregateSnapshotCheckpoint;
+      publishExposedCommandsThrough?: never;
+    }
+  | {
+      readOwnerHead?: never;
       publishExposedCommandsThrough: (
         aggregateIndex: number,
       ) => Effect.Effect<void, unknown>;
@@ -50,7 +54,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     },
   ) {
     // 1 — The same verified identity owns selected rows and private results.
-    const { db, key, requested } = props;
+    const { db, key, requested, readOwnerHead, publishExposedCommandsThrough } =
+      props;
     if (
       requested.aggregateId !== key.aggregateId ||
       requested.aggregateName !== key.aggregateName ||
@@ -90,8 +95,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     const { materializationHead } = aggregateProjectionDbConfig.schema;
     const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
       Effect.sync(() => {
-        if ('readOwnerHead' in props) {
-          return { ...props.readOwnerHead(db), selectionDenied: false };
+        if (readOwnerHead) {
+          return { ...readOwnerHead(db), selectionDenied: false };
         }
         const head = db
           .select()
@@ -110,17 +115,15 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
 
     // 3 — A stateless read has no Actor history or Node prefix to recover.
     let resolvedThrough = 0;
-    if ('publishExposedCommandsThrough' in props) {
-      yield* props
-        .publishExposedCommandsThrough(checkpoint.aggregateIndex)
-        .pipe(
-          Effect.mapError(error =>
-            makeZerospinError({
-              code: 'projection-history-publication-failed',
-              cause: String(error),
-            }),
-          ),
-        );
+    if (publishExposedCommandsThrough) {
+      yield* publishExposedCommandsThrough(checkpoint.aggregateIndex).pipe(
+        Effect.mapError(error =>
+          makeZerospinError({
+            code: 'projection-history-publication-failed',
+            cause: String(error),
+          }),
+        ),
+      );
       const history = yield* getAggregateActorChain({
         key,
       });
