@@ -23,6 +23,7 @@ import { getSystemSpec } from '../../../src/getSystemSpec/getSystemSpec.ts';
 import { resolveServiceSubscription } from '../../../src/makeSelectionFanoutQueue/selectionEnrollment.ts';
 import { getServiceChain } from '../../../src/ServiceChain/getServiceChain.ts';
 import { getServiceVersionRepo } from '../../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { subscribeServiceSelection } from '../../../src/SystemRepo/initialize/initializeSelections.ts';
 import { SystemRepo } from '../../../src/SystemRepo/SystemRepo.ts';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -587,6 +588,12 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       },
     ]);
 
+    const [binding] = getServiceSelectionSubscriptions(spec, acme);
+    if (!binding) expect.fail('Missing Organization subscription');
+    const branchBinding = {
+      ...binding,
+      aggregateVersion: branch.aggregateVersion,
+    };
     const hosted = { ...env, ZEROSPIN_SYSTEM_ID: systemId };
     Reflect.set(hosted, 'ZEROSPIN_VERSION_METADATA', { id: versionId });
     Reflect.set(hosted, 'ZEROSPIN_HOSTED_REGISTRATION', {
@@ -599,8 +606,7 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       expect(current.hash).toBe(usersOnly.hash);
       const executing = await Effect.runPromise(getSystemSpec(systemId, users));
       expect(executing.hash).toBe(usersOnly.hash);
-      const [binding] = getServiceSelectionSubscriptions(spec, acme);
-      if (!binding) expect.fail('Missing Organization subscription');
+
       const accepted = await Effect.runPromise(
         resolveServiceSubscription({
           key: { systemId, ...users },
@@ -610,6 +616,32 @@ it('resolves an omitted Organization subscription through the pinned Users issue
         }),
       );
       expect(accepted).toEqual(binding);
+      const inherited = await Effect.runPromise(
+        resolveServiceSubscription({
+          key: { systemId, ...users },
+          subscription: {
+            subscriber: { ...acme, ...branch },
+            binding: branchBinding,
+          },
+          activate: async () => {},
+          getSystemSpec,
+        }),
+      );
+      expect(inherited).toEqual(branchBinding);
+      const copied = await Effect.runPromiseExit(
+        resolveServiceSubscription({
+          key: { systemId, ...users },
+          subscription: {
+            subscriber: { ...acme, ...branch },
+            binding: { ...branchBinding, aggregateId: 'beacon' },
+          },
+          activate: async () => {},
+          getSystemSpec,
+        }),
+      );
+      expect(Exit.findErrorOption(copied)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
       const foreign = await Effect.runPromiseExit(
         getSystemSpec('sys_other', { subscriber: organization }),
       );
@@ -622,9 +654,13 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       _tag: 'Failure',
       failure: { code: 'system-spec-not-accepted' },
     };
-    // The branch consumes replay and has no direct subscription of its own.
     expect(
       (await repo.getHostedSystemSpec(credential, scope, versionId, branch))
+        .result,
+    ).toMatchObject(visible);
+    // Users has a valid pin in the same snapshot but no subscription to itself.
+    expect(
+      (await repo.getHostedSystemSpec(credential, scope, versionId, users))
         .result,
     ).toMatchObject(denied);
     expect(
@@ -641,6 +677,26 @@ it('resolves an omitted Organization subscription through the pinned Users issue
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'system-spec-invalid' },
+    });
+    await withEnv(routing, async () => {
+      const first = await Effect.runPromise(subscribeServiceSelection(binding));
+      expect(await Effect.runPromise(first.catchup)).toBe(0);
+      const inherited = await Effect.runPromise(
+        subscribeServiceSelection(branchBinding),
+      );
+      expect(await Effect.runPromise(inherited.catchup)).toBe(0);
+      const chain = Effect.runSync(AggregateChain.getRepo({ key: acme }));
+      expect(
+        await runInDurableObject(chain, ({ db, schema }) =>
+          db.select().from(schema.selectionAssignments).all(),
+        ),
+      ).toMatchObject([
+        {
+          aggregateVersion: 1,
+          sourceIndex: 0,
+          destinationIndex: 1,
+        },
+      ]);
     });
   });
 });
