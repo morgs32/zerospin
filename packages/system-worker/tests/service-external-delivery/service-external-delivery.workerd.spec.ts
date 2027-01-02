@@ -4,6 +4,7 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import type { IReleaseApiGatewayRpc } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
@@ -527,7 +528,7 @@ it('finishes an admitted external Service API read after both exact releases clo
   const socket = response.webSocket;
   if (!socket) throw new Error('Expected the administrative RPC WebSocket');
   socket.accept();
-  using gateway = newWebSocketRpcSession<ISystemGatewayRpc>(socket);
+  using gateway = newWebSocketRpcSession<IReleaseApiGatewayRpc>(socket);
   using usersApi = await gateway.getServiceApi({
     ...usersRelease,
     zerospinSecretKey: 'sk_dev',
