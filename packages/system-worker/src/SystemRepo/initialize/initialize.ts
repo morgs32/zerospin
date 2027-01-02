@@ -540,17 +540,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       return yield* makeZerospinError('system-spec-not-accepted');
     }
     if (pending && isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-      if (pending.hosted) {
-        // The hosted receipt publishes readiness and retirement separately.
-        db.transaction(() => {
-          if (isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-            kv.delete(SCHEDULER_ACTIVATION_KEY);
-            kv.delete(PENDING_OWNER_INITIALIZATION);
-          }
-        });
-      } else {
-        yield* activateInitializedOwners(db, { kv, system, pending });
-      }
+      yield* activateInitializedOwners(db, { kv, system, pending });
     }
     return [];
   },
@@ -571,7 +561,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     ),
 );
 
-/** Publish local readiness and close declared groups under the exact owner-attempt guard. */
+/** Clear both attempt markers atomically. Hosted readiness and retirement wait for the deployment receipt. */
 const activateInitializedOwners = makeTx(
   'SystemRepo.activateInitializedOwners',
 )(function* (
