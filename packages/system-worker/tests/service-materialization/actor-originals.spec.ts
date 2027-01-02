@@ -133,23 +133,27 @@ describe('Service original execution', () => {
             reasons: [{ error: { code: 'command-admission-grant-invalid' } }],
           },
         });
+        const sessionCommand = {
+          ...input,
+          origin: 'session',
+          nodeId: 'node_one',
+          sessionName: 'web',
+          sessionId: 'sesn_one',
+          sessionIndex: 1,
+          pushIndex: 1,
+        } as const;
+        const sessionGrant = yield* resolveActorAdmission({
+          release: reservations,
+          command: sessionCommand,
+        });
+        expect(sessionGrant.contract).toBe(reader.contracts.reserve);
         const [first, second, third] = chain.transaction(
           tx =>
             [
               Effect.runSync(
                 appendServiceCommand(tx, { ...input, origin: 'direct' }),
               ),
-              Effect.runSync(
-                appendServiceCommand(tx, {
-                  ...input,
-                  origin: 'session',
-                  nodeId: 'node_one',
-                  sessionName: 'web',
-                  sessionId: 'sesn_one',
-                  sessionIndex: 1,
-                  pushIndex: 1,
-                }),
-              ),
+              Effect.runSync(appendServiceCommand(tx, sessionCommand)),
               Effect.runSync(
                 appendServiceCommand(tx, { ...input, origin: 'direct' }),
               ),
@@ -398,7 +402,9 @@ describe('Service original execution', () => {
             }),
           },
         });
-        expect(reservationsV2.actors.reader.session).toBeUndefined();
+        expect(reservationsV2.actors.reader).not.toHaveProperty(
+          'exposedModels',
+        );
         expect(reservationsV2.actors.reader.contracts).not.toHaveProperty(
           'reserve',
         );

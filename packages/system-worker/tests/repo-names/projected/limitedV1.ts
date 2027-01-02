@@ -23,7 +23,6 @@ export const limitedV1 = makeActor({
     reservation: visibleV2,
     reservationObservation: reservationObservationV1,
   },
-  session: {},
   authentication: reservationsV1.actors.operator.authentication,
   contracts: { recordReservation: recordReservationV1 },
   selections: {

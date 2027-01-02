@@ -44,7 +44,6 @@ export const memberV2 = makeActor({
     }),
   db,
   exposedModels: models,
-  session: {},
   selections: {
     membership: db.findMany(membershipV1),
     message: db.findMany(messageV1),

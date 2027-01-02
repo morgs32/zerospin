@@ -56,13 +56,13 @@ export const resolveActorAdmission = Effect.fn('resolveActorAdmission')(
       actor.version !== actorVersion ||
       !actor.authentication ||
       !actor.claimsSchema ||
-      (origin === 'session' && !actor.session)
+      (origin === 'session' && !actor.exposedModels)
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
     const contract =
       origin === 'initialization'
-        ? actor.session?.initialize?.command
+        ? actor.initialize?.command
         : Object.hasOwn(actor.contracts, commandName)
           ? actor.contracts[commandName]
           : undefined;

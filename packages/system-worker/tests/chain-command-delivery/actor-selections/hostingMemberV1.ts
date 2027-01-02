@@ -24,7 +24,6 @@ export const hostingMemberV1 = makeActor({
   db,
   authentication,
   exposedModels: { repository: repositoryV1 },
-  session: {},
   contracts: {
     transfer: serviceTransferV1,
     transferOwnership: serviceTransferOwnershipV1,

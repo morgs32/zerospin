@@ -67,7 +67,7 @@ describe('Team invitation subscription', () => {
     expect(next.exposedModels.teamInvitation).toBe(teamInvitationV1);
     expect(next.subscribable).toBe(true);
     expect(next).not.toHaveProperty('authentication');
-    expect(next).not.toHaveProperty('session');
+    expect(next).not.toHaveProperty('initialize');
     expect(next.contracts).toEqual({});
     const spec = server.makeSystemSpec({
       system: server.makeSystem({
@@ -188,11 +188,23 @@ describe('Team invitation subscription', () => {
     ['authorization', { authorize: adminV1.authorize }],
     ['aggregateApis', { aggregateApis: { team: teamV2 } }],
     ['a command guard', { guards: { inviteMember: () => Effect.void } }],
-    ['Session', { session: adminV1.session }],
+    [
+      'an initializer',
+      {
+        initialize: {
+          command: adminV1.contracts.inviteMember,
+          payload: () => Effect.void,
+        },
+      },
+    ],
     ['grants', { contracts: adminV1.contracts }],
-  ] as const)('refuses an unauthenticated selection with %s', (_, fields) => {
+  ] as const)('refuses a publisher with %s', (_, fields) => {
     expect(() =>
-      constructAggregateActor(name, { ...declaration, ...fields }),
+      constructAggregateActor(name, {
+        ...declaration,
+        subscribable: true,
+        ...fields,
+      }),
     ).toThrow('Subscription requires a read-only Actor');
   });
 
@@ -233,7 +245,7 @@ describe('Team invitation subscription', () => {
       },
     });
     for (const invalid of [
-      { session: {} },
+      { initialize: { commandName: 'inviteMember', contractVersion: 1 } },
       { contracts: { inviteMember: 1 } },
       { selections: {} },
       { exposedModels: {} },

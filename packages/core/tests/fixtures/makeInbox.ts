@@ -96,7 +96,6 @@ export function makeInbox() {
     version: 1,
     db,
     exposedModels: models,
-    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,

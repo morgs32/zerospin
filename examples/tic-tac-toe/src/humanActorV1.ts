@@ -55,7 +55,6 @@ export const human = makeActor({
       ? Effect.void
       : Effect.fail(new ActorAccessDenied()),
   exposedModels: db.models,
-  session: {},
   selections: {
     game: db.findMany(game, {
       where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },

@@ -15,7 +15,7 @@ export function resolveInitializationCommand(
     | undefined,
   commandName: string,
 ) {
-  const command = actor?.session?.initialize?.command;
+  const command = actor?.initialize?.command;
   return command?.commandName === commandName ? command : undefined;
 }
 

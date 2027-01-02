@@ -1,4 +1,3 @@
-import type { IInferPortableRow } from '@zerospin/shapes';
 import type * as Schema from 'effect/Schema';
 
 import { AggregateActorDefinition } from '../aggregateActor/defineAggregateActor.ts';
@@ -13,6 +12,7 @@ import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IAuthentication } from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
+  IProjectionDescription,
   IQuerySelections,
   IValidQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
@@ -34,15 +34,14 @@ import type {
   IAuthorization,
   IInitialization,
   ILocalAuthorization,
-  IOwnerWideActor,
   IValidAuthorizationOutput,
 } from './types.ts';
 
 type IDefinition = AggregateActorDefinition | ServiceActorDefinition;
 type IUnauthenticated = {
   authentication?: never;
-  membership?: never;
-  session?: never;
+  identities?: never;
+  initialize?: never;
   authorize?: never;
   accessSchema?: never;
   aggregateApis?: never;
@@ -67,60 +66,6 @@ export type IValidActorContracts<
 
 type IActorReleaseHook<K extends 'aggregate' | 'service'> =
   IAnyActorRelease<K>['onEvaluatedCommand'];
-
-export function makeActor<
-  const DEFINITION extends IDefinition,
-  const VERSION extends number,
-  const DB extends IAnyQueryDbVersion,
-  const OWNED extends IAnyModels,
-  const OPERATIONS extends ILocalOperations,
-  const IDENTITY extends IIdentityShape,
-  const K extends 'aggregate' | 'service' =
-    DEFINITION extends AggregateActorDefinition ? 'aggregate' : 'service',
-  const SCHEDULES extends IActorContracts<K> = {},
->(
-  props: {
-    definition: DEFINITION &
-      (DEFINITION['name'] extends 'system' ? never : unknown);
-    version: VERSION;
-    db: DB;
-    selections: Record<string, never>;
-    ownerWide: {
-      identityShape: IDENTITY &
-        (keyof IDENTITY extends never ? never : unknown);
-      identity: IInferPortableRow<NoInfer<IDENTITY>> & Schema.JsonObject;
-    };
-  } & IActorActivity<
-    K,
-    DB['models'],
-    IDENTITY,
-    undefined,
-    OWNED,
-    OPERATIONS,
-    SCHEDULES
-  >,
-): IActorRelease<
-  K,
-  DEFINITION['name'],
-  VERSION,
-  DB,
-  undefined,
-  {},
-  {},
-  {},
-  {},
-  never,
-  IDENTITY,
-  undefined,
-  never,
-  {},
-  never,
-  undefined,
-  OWNED
-> & {
-  readonly ownerWide: IOwnerWideActor<IDENTITY>;
-  readonly scheduledContracts?: SCHEDULES;
-};
 
 export function makeActor<
   const DEFINITION extends IDefinition,
@@ -164,7 +109,7 @@ export function makeActor<
       Record<Exclude<keyof GUARDS, keyof CONTRACTS>, never>;
   } & ({
     subscribable?: never;
-    membership?: Exclude<keyof DB['models'], keyof NoInfer<OWNED>> & string;
+    identities?: IProjectionDescription;
     authentication: IAuthentication<IAddress<K>, CREDENTIALS, IDENTITY>;
     accessSchema?: ACCESS;
     authorize: AUTHORIZE &
@@ -198,17 +143,15 @@ export function makeActor<
     } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
     (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
     (
-      | { session?: never; exposedModels?: never }
+      | { initialize?: never }
       | {
           exposedModels: IAnyModels;
-          session: {
-            initialize?: INITIALIZE &
-              IInitialization<
-                K,
-                Omit<DB['models'], keyof NoInfer<OWNED>>,
-                IDENTITY
-              >;
-          };
+          initialize: INITIALIZE &
+            IInitialization<
+              K,
+              Omit<DB['models'], keyof NoInfer<OWNED>>,
+              IDENTITY
+            >;
         }
     )),
 ): NoInfer<
@@ -282,7 +225,7 @@ export function makeActor<
       })
     | ({
         subscribable?: never;
-        membership?: keyof DB['models'] & string;
+        identities?: IProjectionDescription;
         authentication: IAuthentication<IAddress<K>, CREDENTIALS, IDENTITY>;
         accessSchema?: ACCESS;
         authorize?: AUTHORIZE &
@@ -299,13 +242,11 @@ export function makeActor<
       } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
         (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
         (
-          | { session?: never; exposedModels?: never }
+          | { initialize?: never }
           | {
               exposedModels: IAnyModels;
-              session: {
-                initialize?: INITIALIZE &
-                  IInitialization<K, DB['models'], IDENTITY>;
-              };
+              initialize: INITIALIZE &
+                IInitialization<K, DB['models'], IDENTITY>;
             }
         ))
   ),

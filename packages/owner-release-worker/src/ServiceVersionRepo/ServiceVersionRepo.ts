@@ -97,8 +97,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makeMembershipActivation } from '../makeMembershipActivation.js';
-import { makeOwnerWideActivation } from '../makeOwnerWideActivation.js';
+import { makeActorDiscovery } from '../makeActorDiscovery.js';
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 import { runSessionRead } from '../runSessionRead.js';
@@ -219,29 +218,16 @@ export class ServiceVersionRepo
     );
   }
 
-  readonly #membershipActivation = makeMembershipActivation({
+  readonly #actorDiscovery = makeActorDiscovery({
     db: this.db,
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
     release: () => this.#getRelease(),
     head: () => readServiceMaterializationHead(this.db).serviceIndex,
-    setDemand: ({ member, wanted, through }) =>
-      getLocalServiceActorVersionRepo({ key: { ...this.key, ...member } }).pipe(
-        Effect.flatMap(repo =>
-          Effect.promise(() => repo.setMembershipDemand(wanted, through)),
-        ),
-        Effect.flatMap(readRpcEnvelope),
-      ),
-  });
-
-  readonly #armOwnerWideActivation = makeOwnerWideActivation({
-    storage: this.ctx.storage,
-    recovery: this.recoveryRegistry,
-    actors: () => this.#getRelease().actors,
-    start: actor =>
+    ensure: actor =>
       getLocalServiceActorVersionRepo({ key: { ...this.key, ...actor } }).pipe(
         Effect.flatMap(repo =>
-          Effect.promise(() => repo.startOwnerWideActivation()),
+          Effect.promise(() => repo.ensureDiscoveredActor()),
         ),
         Effect.flatMap(readRpcEnvelope),
       ),
@@ -328,8 +314,7 @@ export class ServiceVersionRepo
   override onRepoStartup() {
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
-      Effect.andThen(this.#armOwnerWideActivation),
-      Effect.andThen(this.#membershipActivation.arm),
+      Effect.andThen(this.#actorDiscovery.captureInitial),
     );
   }
   readonly #serviceVersionChainOutbox: IWorkerOutboxQueue<
@@ -425,7 +410,7 @@ export class ServiceVersionRepo
           builds: this.builds,
           key: this.key,
           execution: this.#execution,
-          captureMemberships: this.#membershipActivation.capture,
+          captureActorDiscoveries: this.#actorDiscovery.capture,
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
           replayThrough: index =>
             this.replayCommandsFanoutSubscriber(this.key).catchup(index),
@@ -494,7 +479,7 @@ export class ServiceVersionRepo
               db: this.db,
               key: this.key,
               execution: this.#execution,
-              captureMemberships: this.#membershipActivation.capture,
+              captureActorDiscoveries: this.#actorDiscovery.capture,
               commitWithRecovery: this.repoAlarms.commitWithRecovery,
               rows,
             }).pipe(

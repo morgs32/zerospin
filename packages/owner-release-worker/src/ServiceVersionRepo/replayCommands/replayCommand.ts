@@ -59,9 +59,9 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     command: IServiceCommandOccurrence;
     execution: Semaphore.Semaphore;
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
-    captureMemberships?: Parameters<
+    captureActorDiscoveries?: Parameters<
       typeof materializeCommandTx
-    >[1]['captureMemberships'];
+    >[1]['captureActorDiscoveries'];
     source: 'pull' | 'push';
   }) {
     const { db, key, command, execution, commitWithRecovery, source } = props;
@@ -284,7 +284,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     const committed = yield* execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
-        captureMemberships: props.captureMemberships,
+        captureActorDiscoveries: props.captureActorDiscoveries,
         commitWithRecovery,
         serviceRelease,
         key,

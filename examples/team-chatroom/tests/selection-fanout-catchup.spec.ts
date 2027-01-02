@@ -61,11 +61,17 @@ const openTeam = openHarnessDb(teamDb);
 
 const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
 
-function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
+function advance(
+  db: IDb,
+  previousSourceIndex: number,
+  sourceIndex: number,
+  serviceName = 'users',
+) {
   return Effect.gen(function* () {
     const { selectionId } = db
       .update(selections)
       .set({ tip: sourceIndex })
+      .where(eq(selections.serviceName, serviceName))
       .returning()
       .get()!;
     db.insert(pendingChanges)
@@ -164,7 +170,7 @@ describe('Bounded selection catch-up', () => {
           .where(eq(subscriptions.serviceName, 'search'))
           .run();
         for (let index = 26; index <= 42; index++) {
-          yield* advance(db, index - 1, index);
+          yield* advance(db, index - 1, index, search.serviceName);
         }
         for (const binding of [...stalled, users, feed]) {
           yield* alarms.commitWithRecovery(
@@ -266,7 +272,7 @@ describe('Bounded selection catch-up', () => {
         yield* advance(db, 0, 1);
         yield* advance(db, 2, 3);
         yield* enrollFixtureSelection(db, search, teamV2);
-        yield* advance(db, 3, 4);
+        yield* advance(db, 3, 4, search.serviceName);
 
         const failed = yield* Effect.exit(queue.catchup(users));
         expect(Exit.findErrorOption(failed)).toMatchObject({
@@ -280,7 +286,7 @@ describe('Bounded selection catch-up', () => {
             .from(pendingChanges)
             .orderBy(pendingChanges.sourceIndex)
             .all(),
-        ).toMatchObject([{ sourceIndex: 3 }, { sourceIndex: 4 }]);
+        ).toMatchObject([{ sourceIndex: 3 }]);
       }),
   );
 
@@ -555,7 +561,9 @@ describe('Bounded selection catch-up', () => {
               selectionId: 1,
               actorName: binding.actorName,
               actorVersion: binding.actorVersion,
+              aggregateName: binding.aggregateName,
               aggregateId,
+              serviceName: binding.serviceName,
               tip,
             })
             .run();

@@ -42,7 +42,7 @@ export const validateAggregateSessionLock = Effect.fn(
     return yield* makeZerospinError('actor-version-unsupported');
   }
 
-  if (!actor.session || !actor.authentication || !actor.claimsSchema) {
+  if (!actor.exposedModels || !actor.authentication || !actor.claimsSchema) {
     return yield* makeZerospinError('aggregate-session-lock-unsupported');
   }
   // 2 — A subset must still cover the operations of every selected contract.

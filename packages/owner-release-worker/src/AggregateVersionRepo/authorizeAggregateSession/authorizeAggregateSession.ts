@@ -70,7 +70,7 @@ export const decodeAggregateSession = Effect.fn(
     aggregateSessionLock,
   });
 
-  if (!actor.claimsSchema || !actor.session) {
+  if (!actor.claimsSchema || !actor.exposedModels) {
     return yield* makeZerospinError('admission-policy-invalid');
   }
   const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
@@ -128,7 +128,7 @@ export const authorizeAggregateSession = Effect.fn(
     return yield* makeZerospinError('session-access-revoked');
   }
   yield* requireUnexpired(claims);
-  const initialize = actor.session?.initialize;
+  const initialize = actor.initialize;
   if (!initialize) return checked;
   const payload = yield* runAuthoredCallback({
     code: 'aggregate-authorization-failed',

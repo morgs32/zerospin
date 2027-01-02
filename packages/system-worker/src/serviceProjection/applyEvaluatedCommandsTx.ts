@@ -8,7 +8,7 @@ import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServi
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 
-import { runEvaluatedCommandHook } from '../projection/runEvaluatedCommandHook.js';
+import { evaluateActorAtPosition } from '../projection/evaluateActorAtPosition.js';
 import type { IServiceActorVersionKey } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import {
   advanceDispositionChainHash,
@@ -86,7 +86,7 @@ export const applyEvaluatedCommandsTx = makeTx(
     for (const { operation, appliedAt } of operations) {
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
-    const authorization = yield* runEvaluatedCommandHook({
+    const authorization = yield* evaluateActorAtPosition({
       tx,
       release: serviceRelease,
       actor,

@@ -25,7 +25,7 @@ apply its model-data invariant throughout this task.
    identity and SQL predicate constants in the same actor file; each actor owns its
    read policy even when another actor currently selects the same rows.
    Keep the Actor query database canonical. For a Session declare `exposedModels`
-   on the authenticated Actor alongside `session: {}` or `session: { initialize }`.
+   on the authenticated Actor.
    Use limited models to hide attributes. Selections
    use canonical `findMany` queries returning complete rows; no `columns`, `with`
    or `extras`. Bind Drizzle placeholders to verified string identity fields
@@ -43,7 +43,7 @@ apply its model-data invariant throughout this task.
    `AggregateVersionRepo` and `ServiceVersionRepo` retain the original decision
    and private facts even when an authorized command later fails. Keep them out of Session
    snapshots, Node submissions and public command history. For
-   provisioning use `session.initialize` on fresh open. See
+   provisioning use `initialize` on fresh open. See
    [admission and visibility](references/admission-and-visibility.md).
 5. Put canonical write policy in `actor.guards[commandName]` for both families.
    Check the complete payload against verified identity and any private

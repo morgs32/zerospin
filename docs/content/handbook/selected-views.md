@@ -159,7 +159,7 @@ before and after snapshot capture. Without a Node, an Actor that selects only ow
 resources and checkpoint directly from the addressed VersionRepo. An Actor
 with `onEvaluatedCommand` reads from its own projection so its authored
 activity is included. A Node-less snapshot has zero private progress and
-creates no continuing Actor demand.
+does not enroll the Actor in a continuing feed.
 
 With a registered Aggregate Node, `AggregateActorVersionRepo` can catch up
 for the read and capture the selected resources and checkpoint together.

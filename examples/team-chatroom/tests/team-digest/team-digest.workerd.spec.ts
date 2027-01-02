@@ -90,11 +90,11 @@ async function timers(
   userId: string,
 ) {
   const actor =
-    aggregateVersion === 4 && userId === 'user_bob'
+    aggregateVersion === 4
       ? {
-          actorName: 'bobDigest',
+          actorName: 'digestMember',
           actorVersion: 1,
-          identity: { recipient: userId },
+          identity: { userId },
         }
       : {
           actorName: 'member',
@@ -823,7 +823,7 @@ it('recovers a lost admission across handoff before evaluation and keeps the rep
         await chain.admitScheduledAggregateCommand({
           ...admission.offer,
           aggregateVersion: 4,
-          hook: 'actor:bobDigest',
+          hook: 'actor:digestMember',
           payload: JSON.stringify({
             recipientId: 'user_bob',
             throughIndex: 3,

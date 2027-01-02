@@ -31,15 +31,10 @@ import type {
   IAnyQueryDbVersion,
   ICapturedSelections,
   IQuerySelections,
+  IProjectionDescription,
   ISelection,
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
-
-export type IOwnerWideActor<IDENTITY extends IIdentityShape = IIdentityShape> =
-  {
-    readonly identityShape: IDENTITY;
-    readonly identity: Readonly<Schema.JsonObject>;
-  };
 
 export type IAddress<K> = K extends 'aggregate' ? { aggregateId: string } : {};
 export type IAccessSchema = Schema.Struct<
@@ -143,7 +138,8 @@ export type IActorRelease<
   ([CREDENTIALS] extends [never]
     ? {}
     : {
-        readonly membership?: keyof DB['models'] & string;
+        readonly identities?: IProjectionDescription;
+        readonly capturedIdentities?: ISelection;
         readonly authentication: IAuthentication<
           IAddress<K>,
           CREDENTIALS,
@@ -165,15 +161,11 @@ export type IActorRelease<
         readonly aggregateApis?: DEPENDENCIES;
         readonly __authorizeRequirements?: R;
         readonly __authoredPolicies?: POLICIES;
-        readonly session: MODELS extends IAnyModels
-          ? {
-              readonly initialize?: IInitialization<
-                K,
-                Omit<DB['models'], keyof OWNED>,
-                IDENTITY
-              >;
-            }
-          : undefined;
+        readonly initialize?: IInitialization<
+          K,
+          Omit<DB['models'], keyof OWNED>,
+          IDENTITY
+        >;
       });
 
 /** Runtime lookup erases individual callback inputs after the declaration has been checked. */
@@ -198,8 +190,8 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly __contractRequirements?: unknown;
   readonly exposedModels?: IAnyModels;
   readonly subscribable?: true;
-  readonly ownerWide?: IOwnerWideActor;
-  readonly membership?: string;
+  readonly identities?: IProjectionDescription;
+  readonly capturedIdentities?: ISelection;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,
@@ -209,16 +201,12 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
     | ReturnType<typeof actorIdentityClaims>
     | ReturnType<typeof aggregateIdentityClaims>;
   readonly identityBindings?: IIdentityBindings;
-  readonly session?:
-    | {
-        readonly initialize?: {
-          readonly command: IContractRelease;
-          readonly payload: {
-            bivarianceHack(props: unknown): Effect.Effect<unknown, IAnyError>;
-          }['bivarianceHack'];
-        };
-      }
-    | undefined;
+  readonly initialize?: {
+    readonly command: IContractRelease;
+    readonly payload: {
+      bivarianceHack(props: unknown): Effect.Effect<unknown, IAnyError>;
+    }['bivarianceHack'];
+  };
   readonly aggregateApis?: IAggregateApiDependencies;
   readonly accessSchema?: IAccessSchema | undefined;
   readonly authorize?: {

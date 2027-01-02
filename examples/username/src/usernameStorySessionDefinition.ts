@@ -16,6 +16,6 @@ export const usernameStorySessionDefinition =
     actorVersion: 1,
     sessionName: 'usernameStory',
     models: { user: userV1 },
-    // Story setup stages createUser here. Hosted Sessions provision through userActorV1.session.initialize.
+    // Story setup stages createUser here. Hosted Sessions provision through userActorV1.initialize.
     contracts: { createUser: createUserV1, updateUsername: updateUsernameV1 },
   });

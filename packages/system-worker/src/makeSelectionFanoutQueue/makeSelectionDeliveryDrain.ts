@@ -9,7 +9,10 @@ import * as Exit from 'effect/Exit';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
-import { type ISelectionStreamWhere } from './selectionBindingColumns.js';
+import {
+  selectionGraphWhere,
+  type ISelectionStreamWhere,
+} from './selectionBindingColumns.js';
 import {
   aggregateSelectionBacklogLimit,
   countPendingSelectionCommits,
@@ -138,9 +141,7 @@ export function makeSelectionDeliveryDrain(props: {
             bound
               ? eq(subscriptions.subscriberId, bound.subscriberId)
               : undefined,
-            eq(selections.actorName, binding.actorName),
-            eq(selections.actorVersion, binding.actorVersion),
-            eq(selections.aggregateId, binding.aggregateId),
+            selectionGraphWhere(selections, subscriptions),
           ),
         )
         .get();

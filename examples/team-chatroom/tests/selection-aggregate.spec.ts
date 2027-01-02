@@ -127,6 +127,8 @@ describe('Team invitation subscriptions', () => {
             db: yield* openHarnessDb(makeResourceDbConfig({ models })),
             release: team,
             selection: {
+              aggregateName: 'team',
+              serviceName: 'users',
               aggregateId: 'red',
               actorName: 'unpublished',
               actorVersion: 1,

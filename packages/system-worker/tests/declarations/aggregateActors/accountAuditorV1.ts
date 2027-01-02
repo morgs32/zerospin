@@ -11,7 +11,6 @@ export const accountAuditorV1 = makeActor({
   version: 1,
   db: accountQueries,
   exposedModels: {},
-  session: {},
   authentication: viewer.authentication,
   selections: {},
   contracts: {},

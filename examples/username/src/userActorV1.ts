@@ -24,17 +24,15 @@ export const userActorV1 = makeActor({
       ? Effect.void
       : Effect.fail(new ActorAccessDenied()),
   exposedModels: { user: userV1 },
-  session: {
-    initialize: {
-      command: createUserV1,
-      payload: ({ db }) =>
-        Effect.gen(function* () {
-          const user = yield* db.findFirst(userV1, {
-            where: { id: { eq: userId } },
-          });
-          return user === undefined ? { id: userId } : undefined;
-        }),
-    },
+  initialize: {
+    command: createUserV1,
+    payload: ({ db }) =>
+      Effect.gen(function* () {
+        const user = yield* db.findFirst(userV1, {
+          where: { id: { eq: userId } },
+        });
+        return user === undefined ? { id: userId } : undefined;
+      }),
   },
   authentication: {
     identity: userIdentity,

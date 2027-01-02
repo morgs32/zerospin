@@ -76,7 +76,7 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
   return Effect.try({
     try: () => {
       const { models, contracts, actorName, sessionName } = definition;
-      if (!actor.session || !actor.authentication || !actor.exposedModels) {
+      if (!actor.authentication || !actor.exposedModels) {
         throw makeZerospinError('actor-capability-mismatch');
       }
       const { exposedModels } = actor;
@@ -161,7 +161,7 @@ export const openHarnessAggregateSession = Effect.fn(
     !actor.authentication ||
     !actor.claimsSchema ||
     !definition.claimsSchema.fields.identity ||
-    !actor.session ||
+    !actor.exposedModels ||
     actor.version !== actorVersion ||
     !sessionName
   ) {
@@ -225,7 +225,7 @@ export const openHarnessAggregateSession = Effect.fn(
   if (!(yield* access)) {
     return yield* makeZerospinError('session-access-revoked');
   }
-  const { initialize } = actor.session;
+  const { initialize } = actor;
   if (initialize) {
     const payload = yield* runAuthoredCallback({
       code: 'aggregate-initialization-failed',

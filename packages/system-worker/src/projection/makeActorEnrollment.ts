@@ -47,7 +47,7 @@ const commitActorEnrollmentReady = makeTx('ActorEnrollment.commitReady')(
         (singletonId, ${sql.identifier(indexColumn.name)}, dispositionChainHash)
         VALUES (1, 0, ${genesis}) ON CONFLICT DO NOTHING`);
     }
-    // A snapshot may have advanced the head before demand began. Genesis
+    // A snapshot may have advanced the head before feed enrollment. Genesis
     // still defines the earliest checkpoint for incremental resource reads.
     tx.update(actorEnrollment)
       .set(

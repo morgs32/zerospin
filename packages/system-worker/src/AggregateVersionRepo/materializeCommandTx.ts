@@ -50,9 +50,9 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     props: {
       row: IAdmittedAggregateCommand;
       aggregateRelease: IAnyAggregateRelease;
-      captureMemberships?:
+      captureActorDiscoveries?:
         | ((
-            tx: Pick<IDb, 'query'>,
+            tx: Pick<IDb, '_'>,
             through: number,
             operations: readonly { operationName: string }[],
           ) => Effect.Effect<void, IAnyError>)
@@ -105,8 +105,8 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         aggregateRelease,
         retainedCommand,
       });
-      if (props.captureMemberships) {
-        yield* props.captureMemberships(
+      if (props.captureActorDiscoveries) {
+        yield* props.captureActorDiscoveries(
           tx,
           restored.aggregateIndex,
           restored.operations,
@@ -218,8 +218,8 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     // A full selection backlog must roll back the whole transaction so
     // AggregateChain can retry this admitted command at the same position.
     yield* retainChanges;
-    if (props.captureMemberships) {
-      yield* props.captureMemberships(
+    if (props.captureActorDiscoveries) {
+      yield* props.captureActorDiscoveries(
         tx,
         command.aggregateIndex,
         command.operations,

@@ -71,7 +71,6 @@ const shared = {
   db,
   selections,
   exposedModels,
-  session: {},
 };
 const send = {
   version: 2,
