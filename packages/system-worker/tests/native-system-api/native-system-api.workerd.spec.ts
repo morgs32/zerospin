@@ -38,7 +38,7 @@ import {
   runInDurableObject,
   SELF,
 } from 'cloudflare:test';
-import { env, withEnv } from 'cloudflare:workers';
+import { env, exports, withEnv } from 'cloudflare:workers';
 import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -71,6 +71,10 @@ import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSe
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
+import {
+  activateReleaseRetirements,
+  makeRetirementSpec,
+} from '../activateReleaseRetirements.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
@@ -465,12 +469,21 @@ describeSystem?.('Organization access to Mailbox', () => {
     using surviving = await follow(1, 'node_surviving');
     using retired = await follow(2, 'node_retired');
     const release = { aggregateName: 'mailbox', aggregateVersion: 2 };
-    const catalog = env.SYSTEM_REPO.getByName('system');
+    const catalog = exports.SystemRepo.getByName('system');
     const baseline = retired.frames.length;
-    expect((await catalog.retireRelease(release)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release },
-    });
+    expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+    await expect
+      .poll(
+        async () => {
+          await runDurableObjectAlarm(catalog);
+          return (await catalog.retireReleases([release])).result;
+        },
+        { timeout: 5_000 },
+      )
+      .toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', releases: [release] },
+      });
     expect((await mailbox.executeDirectCommand(earlier)).result).toMatchObject(
       allowed,
     );
@@ -1460,15 +1473,43 @@ describeSystem?.('Native typed SystemApi', () => {
       AggregateApi,
     );
     expect(await gateway.service(serviceAddress)).toBeInstanceOf(ServiceApi);
+    const { scheduleDispatcher: _dispatcher, ...agentAccount } =
+      historical.aggregates['agent-account']!;
+    const candidate = {
+      ...current,
+      aggregates: { ...current.aggregates, 'agent-account': agentAccount },
+      services: {
+        ...current.services,
+        'agent-reservations': historical.services['agent-reservations']!,
+      },
+    };
+    const activation = await activateReleaseRetirements(
+      [aggregate, service],
+      () => candidate,
+    );
+    if (activation._tag === 'Failure') {
+      expect.fail(activation.failure.code + ': ' + activation.failure.message);
+    }
+    const marked = makeRetirementSpec(candidate, [aggregate, service]);
     for (const release of [aggregate, service]) {
-      expect((await catalog.retireRelease(release)).result).toEqual({
-        _tag: 'Success',
-        success: { status: 'retired', release },
-      });
+      await expect
+        .poll(async () => (await catalog.retireReleases([release])).result, {
+          timeout: 5_000,
+        })
+        .toEqual({
+          _tag: 'Success',
+          success: { status: 'retired', releases: [release] },
+        });
       expect(
         await Effect.runPromise(getSystemSpec(getInstanceSystemId(), release)),
-      ).toEqual(historical);
+      ).toEqual(marked);
     }
+    expect(
+      (await catalog.getAcceptedSystemSpec(historical.hash)).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: historical,
+    });
     expect(await Effect.runPromise(Effect.flip(aggregateRead))).toMatchObject({
       code: 'owner-release-retired',
     });

@@ -20,6 +20,7 @@ import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystem
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import * as actorResources from '../../src/serviceProjection/readServiceResources.ts';
 import { ServiceSessionApi } from '../../src/ServiceSessionApi/ServiceSessionApi.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
 import { reservationsV1 } from './reservationsV1.ts';
@@ -477,27 +478,24 @@ it('protects reads and authorization on an issued Service access handle through 
     const second = access.readResource(resource);
     const session = access.authorize(authorization);
     await expect
-      .poll(async () => (await catalog.retireRelease(release)).result)
+      .poll(async () => (await catalog.reconcileReleaseUse(release)).result)
       .toMatchObject({
         _tag: 'Success',
-        success: {
-          status: 'blocked',
-          blockers: [
-            {
-              status: 'active',
-              repoType: 'ServiceVersionRepo',
-              repoName,
-              durableObjectId: repo.id.toString(),
-              reads: expect.arrayContaining([
-                { method: 'readActorResource', count: 2 },
-                { method: 'authorizeServiceSession', count: 1 },
-              ]),
-            },
-          ],
-        },
+        success: [
+          {
+            status: 'active',
+            repoType: 'ServiceVersionRepo',
+            repoName,
+            durableObjectId: repo.id.toString(),
+            reads: expect.arrayContaining([
+              { method: 'readActorResource', count: 2 },
+              { method: 'authorizeServiceSession', count: 1 },
+            ]),
+          },
+        ],
       });
     expect(selection).toHaveBeenCalledTimes(1);
-    // 2. Let the three registered calls finish before retiring the release.
+    // Let the admitted reads finish before exercising withdrawal of the handle.
     finish.resolve();
     expect((await first).result).toEqual({ _tag: 'Success', success: null });
     expect((await second).result).toEqual({ _tag: 'Success', success: null });
@@ -505,10 +503,15 @@ it('protects reads and authorization on an issued Service access handle through 
   } finally {
     finish.resolve();
   }
-  expect((await catalog.retireRelease(release)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release },
-  });
+  expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+  await expect
+    .poll(async () => (await catalog.retireReleases([release])).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [release] },
+    });
   // 3. Both capabilities on the issued handle must now refuse access.
   const retired = {
     _tag: 'Failure',

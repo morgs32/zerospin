@@ -100,23 +100,29 @@ import {
 import { prepareSystemSpecRegistration } from './registerSystemSpec/registerSystemSpecTx.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
 import {
+  PinnedReadRequest,
   registeredReleaseUses,
   releaseUseKey,
   ReleaseUseRegistration,
   resolveReleaseUseOwner,
+  type IPinnedReadRequest,
   type IReleaseUseRegistration,
 } from './releaseUse/releaseUse.js';
+import { verifyExternalInvocationRead } from './releaseUse/verifyExternalInvocationRead.js';
 import { hasAcceptedSystemSpec } from './requireAcceptedSystemSpec.js';
 import {
   isReleaseClosed,
-  isReleaseRetired,
+  readReleaseRetirementGroup,
 } from './retireRelease/retiredRelease.js';
 import {
+  readReleaseRetirement,
   recoverReleaseRetirements,
-  retireRelease,
 } from './retireRelease/retireRelease.js';
 import { hasPendingReleaseRetirement } from './retireRelease/selectionRetirement.js';
-import { selectionReadinessKey } from './selectionReadiness.js';
+import {
+  isHistoryOnlyBeforeActivation,
+  selectionReadinessKey,
+} from './selectionReadiness.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 import {
@@ -416,7 +422,7 @@ export class SystemRepo extends SystemRepoBase {
       () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
-      'retireSelectionConsumers',
+      'retireReleaseGroups',
       recoverReleaseRetirements({ db: this.db, storage: this.ctx.storage }),
       () => hasPendingReleaseRetirement(this.ctx.storage.kv),
     );
@@ -836,12 +842,20 @@ export class SystemRepo extends SystemRepoBase {
   );
 
   async registerReleaseUse(
-    input: IReleaseUseRegistration,
+    input: IPinnedReadRequest,
     hosted?: IHostedReadIdentity,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const registration = yield* decodeReleaseUseRegistration(input);
+        const { externalInvocation, ...registration } =
+          yield* Schema.decodeUnknownEffect(PinnedReadRequest)(input, {
+            onExcessProperty: 'error',
+          }).pipe(
+            mapParseError({
+              code: 'release-use-registration-invalid',
+              prefix: 'Invalid release use registration',
+            }),
+          );
         const address = yield* resolveReleaseUseOwner({
           env: this.env,
           systemId: this.key.systemId,
@@ -852,9 +866,19 @@ export class SystemRepo extends SystemRepoBase {
         }
         yield* this.#activateReleaseUse({ hosted, registration });
         const { storage } = this.ctx;
+        const admittedBy =
+          externalInvocation === undefined
+            ? undefined
+            : yield* verifyExternalInvocationRead(
+                this.db,
+                this.key.systemId,
+                registration,
+                externalInvocation,
+              );
         // The VersionRepo and Actor Repo entries also need per-instance
         // readiness before opening application reads.
         if (
+          admittedBy === undefined &&
           registration.repoType !== 'AggregateChain' &&
           registration.repoType !== 'ServiceChain' &&
           storage.kv.get(selectionReadinessKey(registration.release)) !==
@@ -871,7 +895,25 @@ export class SystemRepo extends SystemRepoBase {
         }
         return yield* storage.transactionSync(() => {
           if (isReleaseClosed(storage.kv, registration.release)) {
-            return Effect.fail(makeZerospinError('owner-release-retired'));
+            const group = readReleaseRetirementGroup(
+              storage.kv,
+              registration.release,
+            );
+            if (
+              admittedBy === undefined ||
+              group?.phase !== 'workflows' ||
+              !group.releases.some(release => isEqual(release, admittedBy))
+            ) {
+              return Effect.fail(makeZerospinError('owner-release-retired'));
+            }
+          }
+          if (
+            isHistoryOnlyBeforeActivation(storage.kv, registration.release) ||
+            (admittedBy !== undefined &&
+              storage.kv.get(selectionReadinessKey(registration.release)) ===
+                'pending')
+          ) {
+            return Effect.fail(makeZerospinError('owner-release-not-ready'));
           }
           storage.kv.put(releaseUseKey(registration), registration);
           return Effect.void;
@@ -881,9 +923,13 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Retain the Chain's inspection generation for work already proved by its private drain. */
-  async registerChainDrain(input: IReleaseUseRegistration) {
+  async registerChainDrain(
+    input: IReleaseUseRegistration,
+    admittedBy: IOwnerRelease,
+  ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
+        const source = yield* decodeOwnerRelease(admittedBy);
         const registration = yield* decodeReleaseUseRegistration(input);
         if (
           (registration.repoType !== 'AggregateChain' &&
@@ -899,8 +945,19 @@ export class SystemRepo extends SystemRepoBase {
         yield* Effect.promise(this.activate);
         const { storage } = this.ctx;
         return yield* storage.transactionSync(() => {
-          if (isReleaseRetired(storage.kv, registration.release)) {
+          const group = readReleaseRetirementGroup(
+            storage.kv,
+            registration.release,
+          );
+          if (
+            isReleaseClosed(storage.kv, registration.release) &&
+            (group?.phase !== 'workflows' ||
+              !group.releases.some(release => isEqual(release, source)))
+          ) {
             return Effect.fail(makeZerospinError('owner-release-retired'));
+          }
+          if (isHistoryOnlyBeforeActivation(storage.kv, registration.release)) {
+            return Effect.fail(makeZerospinError('owner-release-not-ready'));
           }
           storage.kv.put(releaseUseKey(registration), registration);
           return Effect.void;
@@ -953,21 +1010,21 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  /** Commit retirement of one accepted Aggregate or Service release across all its owners. */
-  async retireRelease(input: IOwnerRelease) {
+  /** Report the durable status of the exact retirement group declared at activation. */
+  async retireReleases(input: readonly IOwnerRelease[]) {
     return runWorkerPromise(
-      decodeOwnerRelease(input).pipe(
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(release =>
-          retireRelease({
-            db: this.db,
-            storage: this.ctx.storage,
-            release,
-            commitWithRecovery: this.recoveryRegistry.commitWithRecovery,
+      Effect.gen({ self: this }, function* () {
+        const releases = yield* Schema.decodeUnknownEffect(
+          Schema.Array(OwnerReleaseSchema).check(Schema.isMinLength(1)),
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'release-use-registration-invalid',
+            prefix: 'Invalid release retirement group',
           }),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
+        );
+        yield* Effect.promise(this.activate);
+        return readReleaseRetirement(this.ctx.storage.kv, releases);
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

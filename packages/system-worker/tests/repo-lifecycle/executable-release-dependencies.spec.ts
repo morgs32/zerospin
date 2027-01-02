@@ -10,7 +10,7 @@ import {
   isReleaseRetired,
   markReleaseRetired,
 } from '../../src/SystemRepo/retireRelease/retiredRelease.ts';
-import { retireRelease } from '../../src/SystemRepo/retireRelease/retireRelease.ts';
+import { retireReleases } from '../../src/SystemRepo/retireRelease/retireRelease.ts';
 import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
@@ -116,7 +116,7 @@ async function catalog() {
 }
 
 it('rejects a new caller when retirement commits during recovery scheduling', async () => {
-  const { db, kv, storage, register, preflight } = await catalog();
+  const { db, kv, register, preflight } = await catalog();
   await Effect.runPromise(register(incumbent));
   kv.delete(PENDING_OWNER_INITIALIZATION);
   await Effect.runPromise(preflight(candidate));
@@ -135,18 +135,9 @@ it('rejects a new caller when retirement commits during recovery scheduling', as
   try {
     await scheduling.promise;
     // User's own grant to user@1.findUsername drains with the release.
-    expect(
-      await Effect.runPromise(
-        retireRelease({
-          db,
-          storage,
-          release: user,
-          commitWithRecovery: effect => effect,
-        }),
-      ),
-    ).toEqual({
-      status: 'retired',
-      release: user,
+    expect(retireReleases(kv, [user])).toEqual({
+      status: 'retiring',
+      releases: [user],
     });
   } finally {
     resume.resolve();
@@ -184,22 +175,21 @@ it('checks an already retained hash before selecting it again', async () => {
 });
 
 it('reports a corrupt accepted snapshot before marking its release retired', async () => {
-  const { db, kv, storage, register } = await catalog();
+  const { db, kv, register, preflight } = await catalog();
   await Effect.runPromise(register(incumbent));
   db.update(systemRepoDbConfig.schema.acceptedSystemSpecs)
     .set({ hash: '0'.repeat(64) })
     .run();
+  const retired = snapshot({
+    user: {
+      ...aggregate('user'),
+      releases: { 1: { ...aggregate('user').releases[1], retired: true } },
+    },
+  });
   expect(
-    await Effect.runPromise(
-      Effect.flip(
-        retireRelease({
-          db,
-          storage,
-          release: user,
-          commitWithRecovery: effect => effect,
-        }),
-      ),
-    ),
-  ).toMatchObject({ code: 'system-spec-invalid' });
+    await Effect.runPromise(Effect.flip(preflight(retired))),
+  ).toMatchObject({
+    code: 'system-spec-invalid',
+  });
   expect(isReleaseRetired(kv, user)).toBe(false);
 });

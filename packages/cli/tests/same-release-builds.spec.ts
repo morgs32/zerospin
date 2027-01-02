@@ -119,7 +119,7 @@ async function packageOwners() {
       export const system = sdk.makeSystem({
         name: 'comparison',
         aggregates: { checkout: { releases: { 1: checkout }, scheduleDispatcher: 1 } },
-        services: { reservations: { releases: { 1: reservations } } },
+        services: { reservations: { releases: { 1: sdk.retired(reservations) } } },
       });
     `,
     'zerospin.config.ts': `
@@ -296,6 +296,11 @@ describe('packaged owners', () => {
       checkout,
       service,
     ]);
+    expect(packaged.workers[1]?.loaded).toMatchObject({
+      retired: true,
+      source: { exportName: 'reservations' },
+    });
+    expect(packaged.workers[0]?.loaded.retired).toBeUndefined();
     expect(packaged.workers[0]?.loaded.releaseSpec).toMatchObject({
       aggregate: { scheduledContracts: { addToCart: 1 } },
     });

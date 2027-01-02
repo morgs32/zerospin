@@ -38,6 +38,7 @@ import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { applyEvaluatedCommands } from '../../src/serviceProjection/applyEvaluatedCommands.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
@@ -540,7 +541,9 @@ it('pins a Service resource page during delivery and refuses another read after 
     .poll(() => client.frames.at(-1)?.type, { timeout: 6000 })
     .toBe('ready');
   client.socket.send(JSON.stringify(resume));
-  await expect.poll(() => client.frames.at(-1)?.type).toBe('recovery-required');
+  await expect
+    .poll(() => client.frames.at(-1)?.type, { timeout: 5_000 })
+    .toBe('recovery-required');
 
   const authorization = Promise.withResolvers<void>();
   const check = ServiceVersionRepo.prototype.checkSessionAccess;
@@ -554,31 +557,31 @@ it('pins a Service resource page during delivery and refuses another read after 
   const page = readResources(client);
   try {
     await expect.poll(() => paused.mock.calls.length).toBe(1);
-    expect((await catalog.retireRelease(release)).result).toMatchObject({
+    expect((await catalog.reconcileReleaseUse(release)).result).toMatchObject({
       _tag: 'Success',
-      success: {
-        status: 'blocked',
-        blockers: [
-          {
-            status: 'active',
-            release,
-            repoName,
-            durableObjectId,
-            repoType: 'ServiceActorVersionRepo',
-            reads: [{ method: 'serviceSocket', count: 1 }],
-          },
-        ],
-      },
+      success: [
+        {
+          status: 'active',
+          release,
+          repoName,
+          durableObjectId,
+          repoType: 'ServiceActorVersionRepo',
+          reads: [{ method: 'serviceSocket', count: 1 }],
+        },
+      ],
     });
   } finally {
     authorization.resolve();
   }
   expect(await page).toMatchObject({ checkpoint: genesis, rows: [] });
+  expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
   await expect
-    .poll(async () => (await catalog.retireRelease(release)).result)
+    .poll(async () => (await catalog.retireReleases([release])).result, {
+      timeout: 5_000,
+    })
     .toMatchObject({
       _tag: 'Success',
-      success: { status: 'retired', release },
+      success: { status: 'retired', releases: [release] },
     });
   client.socket.send(
     JSON.stringify({
@@ -590,7 +593,7 @@ it('pins a Service resource page during delivery and refuses another read after 
   expect(
     client.frames.filter(frame => frame.type === 'resourcePage'),
   ).toHaveLength(1);
-});
+}, 15_000);
 
 it('resumes a hibernated Service socket at its durable checkpoint', async () => {
   const client = await openSocket();

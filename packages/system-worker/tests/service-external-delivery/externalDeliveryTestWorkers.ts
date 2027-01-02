@@ -17,9 +17,14 @@ const isLookup42 = Schema.is(
 
 /** Delay one Users RPC reply after the release method and its pinned read have finished. */
 export class HeldUsernameReplyRepo extends ServiceVersionRepo {
-  override async readReleaseApi(method: string, input: unknown) {
+  override async readReleaseApi(
+    ...[method, input]: Parameters<ServiceVersionRepo['readReleaseApi']>
+  ) {
     const reply = await super.readReleaseApi(method, input);
-    if (method !== 'findUsername') return reply;
+    if (
+      (typeof method === 'string' ? method : method.method) !== 'findUsername'
+    )
+      return reply;
     if (reply._tag === 'Failure' || !isLookup42(input)) return reply;
     const username = Schema.decodeUnknownSync(Schema.String)(reply.success);
     const key = 'held-findUsername/usr_42/' + crypto.randomUUID();

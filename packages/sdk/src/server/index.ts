@@ -16,7 +16,10 @@ export { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 export { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 export { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 export { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
-export { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+export {
+  makeSystem,
+  retired,
+} from '@zerospin/core/system/make/makeSystem/makeSystem';
 export { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 export { makeConfig } from '@zerospin/core/system/make/makeConfig';
 

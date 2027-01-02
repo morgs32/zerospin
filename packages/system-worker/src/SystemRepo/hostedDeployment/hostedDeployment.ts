@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import {
+  getHostedReleases,
   matchesHostedReleases,
   validateHostedBundleManifest,
 } from '../../hostedBundleManifest.js';
@@ -35,7 +36,9 @@ import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import {
   checkExecutableReleaseDependencies,
   ExecutableReleaseDependencyError,
+  isDeclaredRetired,
 } from '../retireRelease/readExecutableReleaseDependencies.js';
+import { retireReleases } from '../retireRelease/retireRelease.js';
 import { recordSelectionReadiness } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -406,49 +409,79 @@ export async function hostedDeployment(props: {
     attemptId,
     acceptanceOrder,
   });
-  return db.transaction(() => {
-    const decided = completed();
-    if (decided) return decided;
-    const { activatingAttemptId, ...installed } = readHostedServing(kv);
-    if (
-      activatingAttemptId !== attemptId ||
-      installed.catalogOrder !== catalogOrder ||
-      readCurrentSystemSpecHash(db) !== spec.hash
-    ) {
-      throw new Error('hosted-deployment-conflict');
-    }
-    if (failures.length > 0) {
-      kv.put(servingKey, installed);
+  const declaresRetirement = getHostedReleases(spec).some(release =>
+    isDeclaredRetired(spec, release),
+  );
+  const activate = () =>
+    db.transaction(tx => {
+      const decided = completed();
+      if (decided) return decided;
+      const { activatingAttemptId, ...installed } = readHostedServing(kv);
+      if (
+        activatingAttemptId !== attemptId ||
+        installed.catalogOrder !== catalogOrder ||
+        readCurrentSystemSpecHash(db) !== spec.hash
+      ) {
+        throw new Error('hosted-deployment-conflict');
+      }
+      const failReadiness = (reason: string) => {
+        kv.put(servingKey, installed);
+        return complete({
+          status: 'complete',
+          outcome: 'failed',
+          deploymentId: '',
+          reason,
+        });
+      };
+      if (failures.length > 0) return failReadiness(failures.join('\n'));
+      if (declaresRetirement) {
+        const retirement = Effect.runSync(
+          Effect.gen(function* () {
+            const { retained } = yield* readAcceptedSystemSpecs(tx);
+            return yield* checkExecutableReleaseDependencies({
+              spec,
+              retained,
+              kv,
+            });
+          }).pipe(Effect.result),
+        );
+        if (Result.isFailure(retirement)) {
+          return failReadiness(retirement.failure.message);
+        }
+        // Access closes in the same transaction that publishes the ready selection.
+        for (const group of retirement.success) retireReleases(kv, group);
+      }
+      recordSelectionReadiness(kv, spec, 'ready');
+      const deploymentId = reused
+        ? serving.servingDeploymentId
+        : crypto.randomUUID();
+      kv.put<IServing>(servingKey, {
+        specHash: spec.hash,
+        servingOrder: acceptanceOrder,
+        catalogOrder,
+        servingAttemptId: reused ? serving.servingAttemptId : attemptId,
+        servingDeploymentId: deploymentId,
+      });
+      // Only successful activation or reuse releases older attempts' retirement blockers.
+      for (const [otherKey, other] of kv.list<IBegin>({
+        prefix: pendingHostedAttemptPrefix,
+      })) {
+        if (other.acceptanceOrder < acceptanceOrder) {
+          kv.delete(otherKey);
+        }
+      }
       return complete({
         status: 'complete',
-        outcome: 'failed',
-        deploymentId: '',
-        reason: failures.join('\n'),
+        outcome: reused ? 'reused' : 'activated',
+        deploymentId,
       });
-    }
-    recordSelectionReadiness(kv, spec, 'ready');
-    const deploymentId = reused
-      ? serving.servingDeploymentId
-      : crypto.randomUUID();
-    kv.put<IServing>(servingKey, {
-      specHash: spec.hash,
-      servingOrder: acceptanceOrder,
-      catalogOrder,
-      servingAttemptId: reused ? serving.servingAttemptId : attemptId,
-      servingDeploymentId: deploymentId,
     });
-    // Only successful activation or reuse releases older attempts' retirement blockers.
-    for (const [otherKey, other] of kv.list<IBegin>({
-      prefix: pendingHostedAttemptPrefix,
-    })) {
-      if (other.acceptanceOrder < acceptanceOrder) {
-        kv.delete(otherKey);
-      }
-    }
-    return complete({
-      status: 'complete',
-      outcome: reused ? 'reused' : 'activated',
-      deploymentId,
-    });
+  if (!declaresRetirement) return activate();
+  // Owner readiness can outlive the startup alarm. Arm recovery again
+  // before exposing a new durable retirement group.
+  let receipt: ReturnType<typeof activate> | undefined;
+  await commitWithRecovery(() => {
+    receipt = activate();
   });
+  return receipt!;
 }

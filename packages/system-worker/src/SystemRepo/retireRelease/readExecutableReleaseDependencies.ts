@@ -1,4 +1,3 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
 import {
   getReleaseDependencies,
   type IReleaseDependency,
@@ -12,63 +11,31 @@ import { ZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual, mapValues, uniqWith } from 'es-toolkit';
 
+import { getHostedReleases } from '../../hostedBundleManifest.js';
 import { pendingHostedAttemptPrefix } from '../hostedPlacement.js';
-import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
-import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 import { isReleaseClosed, isReleaseRetired } from './retiredRelease.js';
+import { readReleaseRetirement } from './retireRelease.js';
 
 export type IExecutableReleaseDependency = IReleaseDependency & {
   readonly status: 'dependency';
   readonly source: IOwnerRelease;
 };
 
-/** Accepted releases remain executable across catalog selections until their own retirement. */
-function* executableReleaseDependencies(
-  specs: readonly ISystemSpec[],
-  kv: SyncKvStorage,
+function* releaseDependencies(
+  spec: ISystemSpec,
+  sources: readonly IOwnerRelease[],
 ): Generator<IExecutableReleaseDependency> {
-  for (const spec of specs) {
-    const sources: IOwnerRelease[] = [];
-    mapValues(spec.aggregates, (owner, aggregateName) =>
-      mapValues(owner.releases, ({ version }) =>
-        sources.push({ aggregateName, aggregateVersion: version }),
-      ),
-    );
-    mapValues(spec.services, (owner, serviceName) =>
-      mapValues(owner.releases, ({ version }) =>
-        sources.push({ serviceName, serviceVersion: version }),
-      ),
-    );
-    for (const source of sources) {
-      const key = ownerReleaseKey(source);
-      if (isReleaseRetired(kv, source)) continue;
-      for (const dependency of getReleaseDependencies(spec, source)) {
-        // Same-release work is covered by its Chain and active read registrations.
-        if (ownerReleaseKey(dependency.release) !== key) {
-          yield { status: 'dependency', source, ...dependency };
-        }
+  for (const source of sources) {
+    const sourceKey = ownerReleaseKey(source);
+    for (const dependency of getReleaseDependencies(spec, source)) {
+      // Same-release work is covered by Chain and pinned-read registrations.
+      if (ownerReleaseKey(dependency.release) !== sourceKey) {
+        yield { status: 'dependency', source, ...dependency };
       }
     }
   }
 }
-
-/** Read the immutable declarations and retirement markers inside the final retirement transaction. */
-export const readExecutableReleaseDependencies = Effect.fn(
-  'SystemRepo.readExecutableReleaseDependencies',
-)(function* (
-  db: Pick<IDb<typeof systemRepoDbConfig>, 'select'>,
-  kv: SyncKvStorage,
-  release: IOwnerRelease,
-) {
-  const { retained } = yield* readAcceptedSystemSpecs(db);
-  const specs = [...retained, ...pendingReleaseSpecs(kv)];
-  const blockers: IExecutableReleaseDependency[] = [];
-  for (const dependency of executableReleaseDependencies(specs, kv)) {
-    if (isEqual(dependency.release, release)) blockers.push(dependency);
-  }
-  return uniqWith(blockers, isEqual);
-});
 
 function* pendingReleaseSpecs(kv: SyncKvStorage): Generator<ISystemSpec> {
   for (const [, attempt] of kv.list<{ spec: ISystemSpec }>({
@@ -84,50 +51,125 @@ function describeRelease(release: IOwnerRelease) {
     : `Service ${release.serviceName}@${release.serviceVersion}`;
 }
 
-/** An authored-only cycle remains valid. A subscription edge needs a return path to close a cycle. */
-function findSubscriptionCycle(edges: readonly IExecutableReleaseDependency[]) {
-  const outgoing = new Map<string, IExecutableReleaseDependency[]>();
-  for (const edge of edges) {
-    const key = ownerReleaseKey(edge.source);
-    const adjacent = outgoing.get(key);
-    if (adjacent) adjacent.push(edge);
-    else outgoing.set(key, [edge]);
-  }
-  for (const subscription of edges) {
-    if (subscription.binding !== 'subscription') continue;
-    const consumer = ownerReleaseKey(subscription.source);
-    const publisher = ownerReleaseKey(subscription.release);
-    const queue = [publisher];
-    const previous = new Map<string, IExecutableReleaseDependency | null>([
-      [publisher, null],
-    ]);
-    for (const source of queue) {
-      for (const edge of outgoing.get(source) ?? []) {
-        const release = ownerReleaseKey(edge.release);
-        if (previous.has(release)) continue;
-        previous.set(release, edge);
-        if (release === consumer) {
-          const path = [edge];
-          let step = previous.get(source);
-          while (step) {
-            path.push(step);
-            step = previous.get(ownerReleaseKey(step.source));
-          }
-          return [subscription, ...path.reverse()];
-        }
-        queue.push(release);
-      }
-    }
-  }
-  return undefined;
+export function isDeclaredRetired(spec: ISystemSpec, release: IOwnerRelease) {
+  const declared =
+    'aggregateName' in release
+      ? spec.aggregates[release.aggregateName]?.releases[
+          release.aggregateVersion
+        ]
+      : spec.services[release.serviceName]?.releases[release.serviceVersion];
+  return declared?.retired === true;
 }
 
-/** These deployment refusals originate in the exact executable dependency graph. */
+/** Connect marked members by exact dependencies in either direction. */
+function connectedRetirements(
+  marked: ReadonlyMap<string, IOwnerRelease>,
+  edges: readonly IExecutableReleaseDependency[],
+) {
+  const adjacent = new Map<string, string[]>();
+  const connect = (from: string, to: string) => {
+    const neighbors = adjacent.get(from);
+    if (neighbors) neighbors.push(to);
+    else adjacent.set(from, [to]);
+  };
+  for (const { source, release } of edges) {
+    const from = ownerReleaseKey(source);
+    const to = ownerReleaseKey(release);
+    if (!marked.has(from) || !marked.has(to)) continue;
+    connect(from, to);
+    connect(to, from);
+  }
+
+  const remaining = new Set(marked.keys());
+  const groups: IOwnerRelease[][] = [];
+  for (const key of remaining) {
+    const queue = [key];
+    const group: IOwnerRelease[] = [];
+    remaining.delete(key);
+    for (const member of queue) {
+      group.push(marked.get(member)!);
+      for (const neighbor of adjacent.get(member) ?? []) {
+        if (remaining.delete(neighbor)) queue.push(neighbor);
+      }
+    }
+    groups.push(group);
+  }
+  return groups;
+}
+
+/** These refusals originate in the exact executable dependency graph. */
 export class ExecutableReleaseDependencyError extends ZerospinError<
   'owner-release-retired' | 'system-spec-invalid'
 > {}
 
-/** Recheck the graph at inspection and at catalog acceptance using exact executable releases. */
+const planReleaseRetirements = Effect.fn('SystemRepo.planReleaseRetirements')(
+  function* (props: {
+    spec: ISystemSpec;
+    retained: readonly ISystemSpec[];
+    kv: SyncKvStorage;
+  }) {
+    const { spec, retained, kv } = props;
+    const marked = new Map<string, IOwnerRelease>();
+    for (const release of getHostedReleases(spec)) {
+      if (isDeclaredRetired(spec, release)) {
+        if (!isReleaseRetired(kv, release)) {
+          marked.set(ownerReleaseKey(release), release);
+        }
+      } else if (isReleaseClosed(kv, release)) {
+        return yield* new ExecutableReleaseDependencyError({
+          code: 'owner-release-retired',
+          message: `Cannot reactivate retired ${describeRelease(release)}.`,
+        });
+      }
+    }
+    if (marked.size === 0) return [];
+
+    const edges: IExecutableReleaseDependency[] = [];
+    for (const snapshot of [spec, ...retained, ...pendingReleaseSpecs(kv)]) {
+      // Include candidate history-only releases to derive the group even on
+      // a cold installation where neither release has executed.
+      const sources = getHostedReleases(snapshot).filter(
+        source =>
+          !isReleaseRetired(kv, source) &&
+          (snapshot === spec || !isDeclaredRetired(snapshot, source)),
+      );
+      edges.push(...releaseDependencies(snapshot, sources));
+    }
+    const groups = connectedRetirements(marked, edges);
+    for (const group of groups) {
+      const status = readReleaseRetirement(kv, group);
+      if (status.status !== 'blocked' || status.blockers.length === 0) continue;
+      return yield* new ExecutableReleaseDependencyError({
+        code: 'system-spec-invalid',
+        message: 'The marked releases overlap an existing retirement group.',
+        extra: { releases: status.releases, blockers: status.blockers },
+      });
+    }
+    const blockers = uniqWith(
+      edges.filter(
+        ({ source, release }) =>
+          marked.has(ownerReleaseKey(release)) &&
+          !marked.has(ownerReleaseKey(source)),
+      ),
+      isEqual,
+    );
+    if (blockers.length > 0) {
+      const details = blockers.map(
+        ({ source, binding, release }) =>
+          `${describeRelease(source)} requires ${describeRelease(release)} (${binding})`,
+      );
+      return yield* new ExecutableReleaseDependencyError({
+        code: 'system-spec-invalid',
+        message: `Cannot retire marked releases: ${[...new Set(details)].join('; ')}.`,
+        extra: { blockers },
+      });
+    }
+
+    return groups;
+  },
+);
+
+/** Recheck the graph at inspection, catalog acceptance and activation. */
 export const checkExecutableReleaseDependencies = Effect.fn(
   'SystemRepo.checkExecutableReleaseDependencies',
 )(function* (props: {
@@ -135,7 +177,7 @@ export const checkExecutableReleaseDependencies = Effect.fn(
   retained: readonly ISystemSpec[];
   kv: SyncKvStorage;
 }) {
-  const { spec, retained, kv } = props;
+  const { spec, kv } = props;
   const dispatchers: IOwnerRelease[] = [];
   mapValues(spec.aggregates, ({ scheduleDispatcher }, aggregateName) => {
     if (scheduleDispatcher !== undefined) {
@@ -148,7 +190,10 @@ export const checkExecutableReleaseDependencies = Effect.fn(
     }
   });
   for (const dispatcher of dispatchers) {
-    if (isReleaseClosed(kv, dispatcher)) {
+    if (
+      isReleaseClosed(kv, dispatcher) ||
+      isDeclaredRetired(spec, dispatcher)
+    ) {
       return yield* new ExecutableReleaseDependencyError({
         code: 'owner-release-retired',
         message: `Cannot designate retired ${describeRelease(dispatcher)} as schedule dispatcher.`,
@@ -156,8 +201,10 @@ export const checkExecutableReleaseDependencies = Effect.fn(
     }
   }
 
-  const incoming = [...executableReleaseDependencies([spec], kv)];
-  for (const dependency of incoming) {
+  const active = getHostedReleases(spec).filter(
+    release => !isDeclaredRetired(spec, release),
+  );
+  for (const dependency of releaseDependencies(spec, active)) {
     if (!isReleaseClosed(kv, dependency.release)) continue;
     const caller = dependency.caller ? `.${dependency.caller}` : '';
     const member =
@@ -172,18 +219,5 @@ export const checkExecutableReleaseDependencies = Effect.fn(
       extra: dependency,
     });
   }
-  const others = [...retained, ...pendingReleaseSpecs(kv)];
-  const edges = [...incoming, ...executableReleaseDependencies(others, kv)];
-  const cycle = findSubscriptionCycle(edges);
-  if (cycle) {
-    const path = cycle.map(
-      ({ source, binding }) => `${describeRelease(source)} -[${binding}]->`,
-    );
-    const closing = cycle.at(-1)!;
-    return yield* new ExecutableReleaseDependencyError({
-      code: 'system-spec-invalid',
-      message: `Executable release dependency cycle: ${path.join(' ')} ${describeRelease(closing.release)}.`,
-      extra: { cycle },
-    });
-  }
+  return yield* planReleaseRetirements(props);
 });

@@ -28,12 +28,15 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import { AggregateChain } from '../AggregateChain/AggregateChain.js';
 import { admitRecordedCommandFromServiceChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
   aggregateCommandProducer,
   readRecordedAdmissionEvidence,
+  RecordedDrainSchema,
   serviceCommandProducer,
+  type IRecordedDrain,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
 import { readSelectionAssignments } from '../commandOperations/selectionAssignments.js';
@@ -130,6 +133,7 @@ import {
 import { executeCommand } from './executeCommand/executeCommand.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectCommand } from './executeDirectCommand/executeDirectCommand.js';
+import { getServiceChain } from './getServiceChain.js';
 import { inspectWork } from './inspectWork.js';
 import { onRepoStartup } from './onRepoStartup/onRepoStartup.js';
 import { prepareRecordedServiceDelivery } from './prepareRecordedServiceDelivery.js';
@@ -890,30 +894,44 @@ export class ServiceChain
     );
   }
 
-  readonly #verifyServiceRetirementDrain = Effect.fn(
-    'ServiceChain.verifyServiceRetirementDrain',
-  )(
-    function* (
-      this: ServiceChain,
-      props: {
-        position: IRecordedPosition;
-        command: typeof RecordedServiceInputSchema.Type;
-      },
-    ) {
-      const { position, command } = props;
+  /** Return the release that committed this exact pending operation. */
+  async inspectServiceRetirementDrain(input: IRecordedDrain) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const props = yield* Schema.decodeUnknownEffect(RecordedDrainSchema)(
+          input,
+          { onExcessProperty: 'error' },
+        ).pipe(
+          mapParseError({
+            code: 'service-command-producer-invalid',
+            prefix: 'Invalid recorded Service drain',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* this.#verifyServiceRetirementDrain(props);
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  #verifyServiceRetirementDrain({ position, command }: IRecordedDrain) {
+    return Effect.gen({ self: this }, function* () {
       const record = yield* readPendingCommandDelivery({
         db: this.db,
         position,
       });
-      return (
-        record !== undefined &&
-        record.pending.serviceVersion === command.serviceVersion &&
-        record.pending.finalizedAt === null &&
-        record.observed.command.type === 'service' &&
-        isEqual(record.observed.command.command, command)
-      );
-    }.bind(this),
-  );
+      if (
+        !record ||
+        record.pending.finalizedAt !== null ||
+        !isEqual(record.observed.command.command, command)
+      ) {
+        return undefined;
+      }
+      return {
+        serviceName: this.key.serviceName,
+        serviceVersion: record.pending.serviceVersion,
+      };
+    });
+  }
 
   #validateFreshCommand(command: typeof ServiceAdmissionInputSchema.Type) {
     if (command.serviceName !== this.key.serviceName) {
@@ -928,6 +946,9 @@ export class ServiceChain
     command: typeof RecordedServiceInputSchema.Type,
     source: string,
     position: IRecordedPosition,
+    producer:
+      | typeof aggregateCommandProducer.schema.Type
+      | typeof serviceCommandProducer.schema.Type,
   ) =>
     readRecordedAdmissionEvidence({
       validate:
@@ -935,20 +956,35 @@ export class ServiceChain
           ? Effect.fail(makeZerospinError('service-command-scope-mismatch'))
           : this.#releaseWork.admission(command.serviceVersion).pipe(
               Effect.catchIf(
-                error =>
-                  error.code === 'owner-release-retired' &&
-                  source === serviceCommandProducer.address(this.key),
+                error => error.code === 'owner-release-retired',
                 error =>
                   Effect.gen({ self: this }, function* () {
-                    if (
-                      !(yield* this.#verifyServiceRetirementDrain({
-                        command,
-                        position,
-                      }))
-                    ) {
-                      return yield* Effect.fail(error);
-                    }
-                    yield* this.#releaseWork.drain(command.serviceVersion);
+                    const request = { command, position };
+                    const admittedBy =
+                      'aggregateName' in producer
+                        ? yield* AggregateChain.getRepo({ key: producer }).pipe(
+                            Effect.flatMap(repo =>
+                              Effect.promise(() =>
+                                repo.inspectAggregateRetirementDrain(request),
+                              ),
+                            ),
+                            Effect.flatMap(readRpcEnvelope),
+                          )
+                        : producer.serviceName === this.key.serviceName
+                          ? yield* this.#verifyServiceRetirementDrain(request)
+                          : yield* getServiceChain({ key: producer }).pipe(
+                              Effect.flatMap(repo =>
+                                Effect.promise(() =>
+                                  repo.inspectServiceRetirementDrain(request),
+                                ),
+                              ),
+                              Effect.flatMap(readRpcEnvelope),
+                            );
+                    if (!admittedBy) return yield* Effect.fail(error);
+                    yield* this.#releaseWork.drain(
+                      command.serviceVersion,
+                      admittedBy,
+                    );
                   }),
               ),
               Effect.andThen(
@@ -1063,7 +1099,11 @@ export class ServiceChain
     return this.#admitRecorded(serviceCommandProducer, props);
   }
 
-  #admitRecorded<SOURCE extends { systemId: string }>(
+  #admitRecorded<
+    SOURCE extends
+      | typeof aggregateCommandProducer.schema.Type
+      | typeof serviceCommandProducer.schema.Type,
+  >(
     producer: {
       schema: Schema.Codec<SOURCE>;
       address: (source: SOURCE) => string;

@@ -14,6 +14,11 @@ export function validateActorVersions(system: ISystem): void {
       Object.values(owner.releases)
         .filter(
           release =>
+            !owner.retiredReleases?.includes(release.version) ||
+            release.version === owner.scheduleDispatcher,
+        )
+        .filter(
+          release =>
             Object.keys(release.scheduledContracts ?? {}).length > 0 ||
             Object.keys(release.actors).some(
               name =>

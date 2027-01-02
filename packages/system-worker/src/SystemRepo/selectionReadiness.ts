@@ -72,6 +72,13 @@ export function selectionReadinessKey(
   return aggregateId === undefined ? prefix : prefix + '/' + aggregateId;
 }
 
+export function isHistoryOnlyBeforeActivation(
+  kv: SyncKvStorage,
+  release: IOwnerRelease,
+) {
+  return kv.get(selectionReadinessKey(release)) === 'history-only';
+}
+
 /** Immutable pins keep their successful grants even if a later deployment fails.
  * Newly installed consumers stay closed until the same attempt completes. */
 export function recordSelectionReadiness(
@@ -82,8 +89,12 @@ export function recordSelectionReadiness(
   for (const release of getHostedReleases(spec)) {
     if (isReleaseClosed(kv, release)) continue;
     const { declared } = getDeclaredOwnerRelease(spec, release);
-    if (!Object.keys(declared.subscriptions ?? {}).length) continue;
+    if (declared.retired) continue;
     const key = selectionReadinessKey(release);
+    if (!Object.keys(declared.subscriptions ?? {}).length) {
+      if (isHistoryOnlyBeforeActivation(kv, release)) kv.delete(key);
+      continue;
+    }
     if (kv.get(key) !== 'ready') kv.put(key, phase);
   }
 }

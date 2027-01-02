@@ -63,10 +63,11 @@ After validating the candidate, update the intended consumers' exact release
 bindings. Deploying a new release leaves existing clients bound to their
 original release until they adopt the new one.
 
-Removing a declaration from a candidate does not erase earlier accepted
-declarations or retire a release. `SystemRepo.retireRelease` checks uses and
-executable dependencies before marking an owner release retired. Keep the
-releases that consumers, pending work and retained history still require.
+Removing a declaration from a candidate keeps the earlier accepted
+release available. To withdraw it, keep the declaration in the registry and
+wrap it in `retired(release)`. Successful activation closes the marked group
+to new application use. SystemRepo finishes admitted work and subscription
+delivery in the background.
 
 See [contract-support refusals](/handbook/releases-and-systems#contract-support-refusals)
 and the [adoption and retirement sequence](#adopt-and-retire-a-release).
@@ -233,7 +234,7 @@ release that previously selected contract 1 automatically.
    sessions with unsent commands before withdrawing an executable release.
 
 `makeSystem` checks the declared predecessor graph. Verify retained replay
-and retirement eligibility after SystemSpec acceptance. See
+on the deployment and retirement eligibility before activation. See
 [releases and systems](/handbook/releases-and-systems#build-the-system-registry).
 
 ## Replace browser bundles before removing an Aggregate release

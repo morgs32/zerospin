@@ -33,6 +33,14 @@ export const deliveryPositionSchema = Schema.Struct({
   operationIndex,
 });
 export type IRecordedPosition = typeof deliveryPositionSchema.Type;
+export const RecordedDrainSchema = Schema.Struct({
+  position: deliveryPositionSchema,
+  command: Schema.Union([
+    RecordedAggregateInputSchema,
+    RecordedServiceInputSchema,
+  ]),
+});
+export type IRecordedDrain = typeof RecordedDrainSchema.Type;
 const AggregateProducerSchema = Schema.Struct({
   systemId: Schema.NonEmptyString,
   aggregateName: Schema.NonEmptyString,

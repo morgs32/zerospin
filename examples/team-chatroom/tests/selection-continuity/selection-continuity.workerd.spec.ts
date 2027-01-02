@@ -37,6 +37,11 @@ import {
 import { markReleaseRetired } from '../../../../packages/system-worker/src/SystemRepo/retireRelease/retiredRelease.ts';
 import { selectionReadinessKey } from '../../../../packages/system-worker/src/SystemRepo/selectionReadiness.ts';
 import {
+  activateReleaseRetirements,
+  initializeRetirementSpec,
+  makeRetirementSpec,
+} from '../../../../packages/system-worker/tests/activateReleaseRetirements.ts';
+import {
   initializeSelectionSystem,
   rows,
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
@@ -794,9 +799,16 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   } as const;
   const admitted = (await chain.admitDirectCommand({ command })).result;
   if (admitted._tag === 'Failure') expect.fail(admitted.failure.message);
-  expect((await catalog.retireRelease(release)).result).toMatchObject({
+  expect(await activateReleaseRetirements([release])).toMatchObject({
     _tag: 'Success',
-    success: { status: 'blocked', release, blockers: [{ status: 'active' }] },
+  });
+  expect((await catalog.retireReleases([release])).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retiring', releases: [release] },
+  });
+  expect((await catalog.reconcileReleaseUse(release)).result).toMatchObject({
+    _tag: 'Success',
+    success: [{ status: 'active' }],
   });
 
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
@@ -817,7 +829,9 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     ),
   );
   assert(registration);
-  expect((await catalog.registerChainDrain(registration)).result).toEqual({
+  expect(
+    (await catalog.registerChainDrain(registration, release)).result,
+  ).toEqual({
     _tag: 'Success',
     success: undefined,
   });
@@ -942,14 +956,20 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     { id: 'pro_bob', organizationId: 'acme', username: 'Bob' },
   ]);
   await expect
-    .poll(async () => (await catalog.retireRelease(release)).result)
-    .toEqual({ _tag: 'Success', success: { status: 'retired', release } });
-  expect((await catalog.registerChainDrain(registration)).result).toMatchObject(
-    {
-      _tag: 'Failure',
-      failure: { code: 'owner-release-retired' },
-    },
-  );
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([release])).result;
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [release] },
+    });
+  expect(
+    (await catalog.registerChainDrain(registration, release)).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
 });
 
 // 1. Admit the parent command and close admission for the release.
@@ -993,9 +1013,16 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
   } as const;
   const admitted = (await chain.admitDirectCommand({ command })).result;
   assert(admitted._tag === 'Success');
-  expect((await catalog.retireRelease(release)).result).toMatchObject({
+  expect(await activateReleaseRetirements([release])).toMatchObject({
     _tag: 'Success',
-    success: { status: 'blocked', release, blockers: [{ status: 'active' }] },
+  });
+  expect((await catalog.retireReleases([release])).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retiring', releases: [release] },
+  });
+  expect((await catalog.reconcileReleaseUse(release)).result).toMatchObject({
+    _tag: 'Success',
+    success: [{ status: 'active' }],
   });
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
     _tag: 'Failure',
@@ -1021,7 +1048,7 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
   // A different payload must not let the peer use that retirement authority.
   expect(
     (await chain.inspectAggregateRetirementDrain(peerDelivery)).result,
-  ).toEqual({ _tag: 'Success', success: true });
+  ).toEqual({ _tag: 'Success', success: release });
   const peerOwner = await Effect.runPromise(
     getAggregateVersionRepo({
       key: { ...release, systemId, aggregateId: 'beacon' },
@@ -1103,10 +1130,13 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
     success: { id: admitted.success.id, outcome: { _tag: 'Success' } },
   });
   await expect
-    .poll(async () => (await catalog.retireRelease(release)).result)
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([release])).result;
+    })
     .toEqual({
       _tag: 'Success',
-      success: { status: 'retired', release },
+      success: { status: 'retired', releases: [release] },
     });
 });
 
@@ -1126,12 +1156,6 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     aggregates: { team: system.aggregates.team },
     services: {},
   };
-  const dependency = {
-    status: 'dependency',
-    caller: 'directoryPublisher',
-    binding: 'subscription',
-    release: team,
-  };
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferAlarm(storage);
     const gap = makeSystemSpec({
@@ -1143,12 +1167,17 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     expect((await repo.registerSystemSpec({ spec: gap })).result._tag).toBe(
       'Success',
     );
-    expect((await repo.retireRelease(team)).result).toEqual({
-      _tag: 'Success',
-      success: {
-        status: 'blocked',
-        release: team,
-        blockers: [{ ...dependency, source: usersV1 }],
+    expect(
+      (await repo.registerSystemSpec({ spec: makeRetirementSpec(gap, [team]) }))
+        .result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        extra: {
+          blockers: [
+            { source: usersV1, release: team, binding: 'subscription' },
+          ],
+        },
       },
     });
 
@@ -1174,19 +1203,28 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
       _tag: 'Success',
       success: { hash: omitted.hash, services: {} },
     });
-    // Retire the Organizations that pin Users V1 before retiring Users V1.
-    for (const release of [
+    // Retire the connected consumers and Users V1 in one activation.
+    const group = [
       ...[1, 3, 7].map(aggregateVersion => ({
         aggregateName: 'organization',
         aggregateVersion,
       })),
       usersV1,
-    ]) {
-      expect((await repo.retireRelease(release)).result).toEqual({
-        _tag: 'Success',
-        success: { status: 'retired', release },
-      });
-    }
+    ];
+    const marked = makeRetirementSpec(restored, group);
+    expect((await repo.registerSystemSpec({ spec: marked })).result._tag).toBe(
+      'Success',
+    );
+    await initializeRetirementSpec(repo, storage, marked);
+    await repo.alarm();
+    expect((await repo.retireReleases(group)).result).toMatchObject({
+      _tag: 'Success',
+      success: { status: 'retired' },
+    });
+    const omittedAgain = makeSystemSpec({ system: makeSystem(publisherOnly) });
+    expect(
+      (await repo.registerSystemSpec({ spec: omittedAgain })).result._tag,
+    ).toBe('Success');
     expect(
       (
         await repo.hasAggregate({
@@ -1196,12 +1234,20 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
       ).result,
     ).toEqual({ _tag: 'Success', success: false });
     expect(Array.from(storage.kv.list({ prefix: 'releaseUse/' }))).toEqual([]);
-    expect((await repo.retireRelease(team)).result).toEqual({
-      _tag: 'Success',
-      success: {
-        status: 'blocked',
-        release: team,
-        blockers: [{ ...dependency, source: usersV3 }],
+    expect(
+      (
+        await repo.registerSystemSpec({
+          spec: makeRetirementSpec(omittedAgain, [team]),
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        extra: {
+          blockers: [
+            { source: usersV3, release: team, binding: 'subscription' },
+          ],
+        },
       },
     });
   });
@@ -1228,10 +1274,22 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     expect.arrayContaining([expect.objectContaining({ userId: 'alice' })]),
   );
 
-  expect((await catalog.retireRelease(usersV3)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: usersV3 },
-  });
+  const history = makeRetirementSpec(makeSystemSpec({ system }), [
+    ...[1, 3, 7].map(aggregateVersion => ({
+      aggregateName: 'organization',
+      aggregateVersion,
+    })),
+    usersV1,
+  ]);
+  expect(
+    await activateReleaseRetirements([usersV3], () => history),
+  ).toMatchObject({ _tag: 'Success' });
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([usersV3])).result;
+    })
+    .toMatchObject({ _tag: 'Success', success: { status: 'retired' } });
   expect(
     await Effect.runPromise(
       api.executeSystemAggregateCommand(publisher, {
@@ -1247,8 +1305,16 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     ]),
   );
 
-  expect((await catalog.retireRelease(team)).result).toEqual({
+  expect(await activateReleaseRetirements([team])).toMatchObject({
     _tag: 'Success',
-    success: { status: 'retired', release: team },
   });
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([team])).result;
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [team] },
+    });
 });

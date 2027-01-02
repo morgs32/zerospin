@@ -42,6 +42,19 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   hasServiceBranchStorage: boolean;
 }) {
   const { db, candidate } = props;
+  // An earlier runtime must finish its pending singleton retirements before
+  // the grouped runtime can take ownership of the catalog.
+  if (
+    Array.from(
+      props.kv.list({ prefix: 'pending-release-retirement/', limit: 1 }),
+    ).length
+  ) {
+    return yield* makeZerospinError({
+      code: 'system-spec-invalid',
+      message:
+        'Finish pending release retirement on the serving Worker before updating the runtime.',
+    });
+  }
 
   // 1 — An absent table needs no conversion. A populated layout without executable
   // pins cannot identify the releases that own retained work.
@@ -116,9 +129,10 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     if (!incoming) return yield* makeZerospinError('system-spec-not-accepted');
     const nameConflict = findAuthoredNameConflict(props.kv, incoming);
     if (nameConflict) return yield* nameConflict;
-    // Reopening the incumbent is not a deployment. Keep its access available
-    // even if the new dependency policy refuses a candidate with the same graph.
-    if (candidate && (!props.openingCatalog || incoming.hash !== currentHash)) {
+    // A Repo reopen can serve status and resume retirement even when its
+    // executable predates the selected catalog. Deployment has its own
+    // read-only eligibility check and write guard.
+    if (candidate && !props.openingCatalog) {
       yield* checkExecutableReleaseDependencies({
         spec: incoming,
         retained,

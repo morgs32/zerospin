@@ -34,9 +34,10 @@ function collectVersionedFacts(spec: ISystemSpec) {
       collectVersions(owner.contractVersions, 'contract');
       collectVersions(owner.actorVersions, 'actor');
       mapValues(owner.releases, (release, version) => {
+        const { retired: _retired, ...definition } = release;
         facts.set(
           JSON.stringify([namespace, ownerName, 'release', version]),
-          release,
+          definition,
         );
       });
     });

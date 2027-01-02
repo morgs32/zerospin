@@ -31,6 +31,7 @@ import { aggregateChainNameUtils } from '../../../../packages/system-worker/src/
 import { ServiceChain } from '../../../../packages/system-worker/src/ServiceChain/ServiceChain.ts';
 import { serviceChainNameUtils } from '../../../../packages/system-worker/src/ServiceChain/serviceChainName.ts';
 import { PENDING_OWNER_INITIALIZATION } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
+import { activateReleaseRetirements } from '../../../../packages/system-worker/tests/activateReleaseRetirements.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { deferAlarm } from '../selection/deferAlarm.ts';
 
@@ -655,17 +656,12 @@ it('admits the same occurrence pair independently in a Service and two Teams', a
   const serviceName = 'digest-service';
   const systemId = getInstanceSystemId();
   expect(
-    (
-      await env.SYSTEM_REPO.getByName('system').retireRelease({
-        serviceName,
-        serviceVersion: 1,
-      })
-    ).result,
+    await activateReleaseRetirements([{ serviceName, serviceVersion: 1 }]),
   ).toMatchObject({
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      blockers: [{ status: 'schedule-dispatcher' }],
+    _tag: 'Failure',
+    failure: {
+      message:
+        'Cannot designate retired Service digest-service@1 as schedule dispatcher.',
     },
   });
   const service = systemApi().getServiceApi(
@@ -863,10 +859,16 @@ it('recovers a lost admission across handoff before evaluation and keeps the rep
     await Effect.runPromise(
       getNativeSystemApi(getInstanceSystemId()).initialize(),
     );
-    expect(
-      (await catalog.retireRelease({ aggregateName, aggregateVersion: 3 }))
-        .result,
-    ).toMatchObject({ _tag: 'Success', success: { status: 'retired' } });
+    const formerDispatcher = { aggregateName, aggregateVersion: 3 };
+    expect(await activateReleaseRetirements([formerDispatcher])).toMatchObject({
+      _tag: 'Success',
+    });
+    await expect
+      .poll(
+        async () => (await catalog.retireReleases([formerDispatcher])).result,
+        window,
+      )
+      .toMatchObject({ _tag: 'Success', success: { status: 'retired' } });
     expect(await timers(aggregateId, 4, 'user_bob')).toMatchObject([
       { key: 'digest/user_bob', sourceIndex: 4 },
     ]);

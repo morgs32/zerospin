@@ -15,6 +15,7 @@ import {
   listPinnedOwnerReleases,
   readExecutingSystemSpec,
 } from '../../src/workerConfiguration/workerConfiguration.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { accountV2 } from '../aggregate-time/accountV2.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
@@ -225,11 +226,20 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
     });
 
   const catalog = env.SYSTEM_REPO.getByName('system');
+  expect(
+    (
+      await activateReleaseRetirements([release], () =>
+        makeSystemSpec({ system: pinnedOlderConfig().system }),
+      )
+    )._tag,
+  ).toBe('Success');
   await expect
-    .poll(async () => (await catalog.retireRelease(release)).result)
+    .poll(async () => (await catalog.retireReleases([release])).result, {
+      timeout: 5_000,
+    })
     .toEqual({
       _tag: 'Success',
-      success: { release, status: 'retired' },
+      success: { status: 'retired', releases: [release] },
     });
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject(
     retired,
@@ -290,11 +300,20 @@ it('executes fresh Service work and its external continuation on the omitted rel
     });
 
   const catalog = env.SYSTEM_REPO.getByName('system');
+  expect(
+    (
+      await activateReleaseRetirements([release], () =>
+        makeSystemSpec({ system: pinnedOlderConfig().system }),
+      )
+    )._tag,
+  ).toBe('Success');
   await expect
-    .poll(async () => (await catalog.retireRelease(release)).result)
+    .poll(async () => (await catalog.retireReleases([release])).result, {
+      timeout: 5_000,
+    })
     .toEqual({
       _tag: 'Success',
-      success: { release, status: 'retired' },
+      success: { status: 'retired', releases: [release] },
     });
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject(
     retired,

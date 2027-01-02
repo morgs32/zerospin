@@ -2,12 +2,18 @@ import type { ScheduledServiceAdmissionSchema } from '@zerospin/core/contracts/C
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
-import { env, withEnv } from 'cloudflare:workers';
+import {
+  evictDurableObject,
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
+import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, vi } from 'vitest';
 
 import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { makeReservationSystem, system } from './system.ts';
@@ -17,7 +23,7 @@ const it = testIn('service-scheduled-admission');
 const wakeTest = testIn('service-scheduled-wake');
 
 it('recovers a lost scheduled admission after handoff and admits the next occurrence once', async () => {
-  const catalog = env.SYSTEM_REPO.getByName('system');
+  const catalog = exports.SystemRepo.getByName('system');
   expect(
     (await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result,
@@ -34,13 +40,9 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
     Effect.runSync(serviceChainNameUtils.makeName(key)),
   );
   const predecessor = { serviceName: key.serviceName, serviceVersion: 1 };
-  expect((await catalog.retireRelease(predecessor)).result).toEqual({
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release: predecessor,
-      blockers: [{ status: 'schedule-dispatcher' }],
-    },
+  expect(await activateReleaseRetirements([predecessor])).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
   });
   const command = {
     serviceName: key.serviceName,
@@ -190,10 +192,21 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
     _tag: 'Success',
     success: { outcome: { _tag: 'Success' } },
   });
-  expect((await catalog.retireRelease(predecessor)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: predecessor },
-  });
+  expect((await activateReleaseRetirements([predecessor]))._tag).toBe(
+    'Success',
+  );
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(catalog);
+        return (await catalog.retireReleases([predecessor])).result;
+      },
+      { timeout: 5_000 },
+    )
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [predecessor] },
+    });
   // Retirement does not erase the original admission or release assignment.
   expect((await chain.admitScheduledServiceCommand(first)).result).toEqual(
     recovered,

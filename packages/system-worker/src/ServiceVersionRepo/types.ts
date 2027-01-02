@@ -13,6 +13,7 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
+import type { IExternalInvocationRead } from '../externalOperations/externalInvocationRead.js';
 import type {
   IEnqueueAcknowledgement,
   IInvocationInspection,
@@ -78,7 +79,7 @@ export interface IServiceVersionRepo {
   >;
 
   readReleaseApi(
-    method: string,
+    method: string | IExternalInvocationRead,
     input: unknown,
   ): ReturnType<IReleaseApiMethods[string]>;
   replayCommands(

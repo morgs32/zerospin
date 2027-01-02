@@ -461,12 +461,19 @@ In synchronous tab/server evaluation, suspension is refused and the owning savep
 | Export                                                              | Inputs                                        | Result and boundary                                                                            |
 | ------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `makeSystem`                                                        | `{ name, aggregates?, services?, ... }`       | Validated executable system; owner registries use exact name/version keys                      |
+| `retired`                                                           | Aggregate or Service release                  | Marks that exact release registration for retirement in `makeSystem`                           |
 | `makeSystemSpec`                                                    | `{ system }`                                  | Synchronous projection to serializable `ISystemSpec` display metadata; run outside the browser |
 | `makeConfig`                                                        | `{ system, systemId, telemetry?, wrangler? }` | Backend identity and deployment options; imports server-only code                              |
 | `validateAggregateSessionCommand` / `validateServiceSessionCommand` | `{ session, contractName, payload }`          | Synchronous `IResult<void, ...>` rehearsal; no retention or resource writes                    |
 | `ZerospinApiUrl`                                                    | Layer-provided string                         | API base URL dependency                                                                        |
 | `PublishableKey`                                                    | Layer-provided `Redacted<string>`             | Public client key dependency, redacted in ordinary logs                                        |
 | `ZEROSPIN_SDK_VERSION`                                              | Constant from package metadata                | SDK manifest version; does not attest backend/system declaration compatibility                 |
+
+Use `retired(release)` from `@zerospin/sdk/server` in the owner’s `makeSystem`
+registry, for example `releases: { 1: retired(organizationV1), 2: organizationV2 }`.
+The registration still exposes the original release object for predecessor
+references and release source discovery. `makeSystemSpec` includes
+`retired: true` on the marked version.
 
 ## Direct commands with credentials
 

@@ -5,6 +5,7 @@ import { env } from 'cloudflare:workers';
 import { expect, it, vi } from 'vitest';
 
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 
 import { system } from './system.ts';
 
@@ -92,48 +93,66 @@ it('holds the emitting release through frozen command delivery after parent comp
     (await destination.getServiceCommand({ serviceIndex: 1 })).result,
   ).toEqual({ _tag: 'Success', success: null });
 
-  expect((await catalog.retireRelease(dispatcher)).result).toEqual({
+  expect((await catalog.reconcileReleaseUse(dispatcher)).result).toEqual({
     _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release: dispatcher,
-      blockers: [
-        {
-          release: dispatcher,
-          status: 'active',
-          repoName: sourceName,
-          repoType: 'ServiceChain',
-          durableObjectId: source.id.toString(),
-          registrationId: expect.any(String),
-          work: [
-            {
-              step: 'recorded-command-awaiting-destination-outcome',
-              ...position,
-            },
-          ],
-        },
-      ],
-    },
+    success: [
+      {
+        release: dispatcher,
+        status: 'active',
+        repoName: sourceName,
+        repoType: 'ServiceChain',
+        durableObjectId: source.id.toString(),
+        registrationId: expect.any(String),
+        work: [
+          {
+            step: 'recorded-command-awaiting-destination-outcome',
+            ...position,
+          },
+        ],
+      },
+    ],
   });
   const pinned = {
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release: reservations,
-      blockers: [
-        {
-          status: 'dependency',
-          source: dispatcher,
-          caller: 'dispatchReservation',
-          binding: 'command',
-          release: reservations,
-          contractName: 'createReservation',
-          contractVersion: 1,
-        },
-      ],
+    _tag: 'Failure',
+    failure: {
+      code: 'system-spec-invalid',
+      extra: {
+        blockers: [
+          {
+            status: 'dependency',
+            source: dispatcher,
+            caller: 'dispatchReservation',
+            binding: 'command',
+            release: reservations,
+            contractName: 'createReservation',
+            contractVersion: 1,
+          },
+        ],
+      },
     },
   };
-  expect((await catalog.retireRelease(reservations)).result).toEqual(pinned);
+  expect(await activateReleaseRetirements([reservations])).toMatchObject(
+    pinned,
+  );
+
+  const releases = [dispatcher, reservations];
+  expect((await activateReleaseRetirements(releases))._tag).toBe('Success');
+  expect(
+    (await catalog.retireReleases([...releases].reverse())).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: { status: 'retiring', releases },
+  });
+  expect(
+    (
+      await destination.admitDirectCommand({
+        command: { ...child, origin: 'direct' },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
 
   unavailable.mockRestore();
   await expect
@@ -156,13 +175,12 @@ it('holds the emitting release through frozen command delivery after parent comp
         outcome: { _tag: 'Success' },
       },
     });
-  expect((await catalog.retireRelease(reservations)).result).toEqual(pinned);
-  for (const release of [dispatcher, reservations]) {
-    expect((await catalog.retireRelease(release)).result).toEqual({
+  await expect
+    .poll(async () => (await catalog.retireReleases(releases)).result, recovery)
+    .toEqual({
       _tag: 'Success',
-      success: { status: 'retired', release },
+      success: { status: 'retired', releases },
     });
-  }
   expect(
     (await source.getServiceCommand({ serviceIndex: 1 })).result,
   ).toMatchObject({

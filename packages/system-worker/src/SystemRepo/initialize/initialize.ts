@@ -24,8 +24,14 @@ import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
+import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
+import {
+  checkExecutableReleaseDependencies,
+  isDeclaredRetired,
+} from '../retireRelease/readExecutableReleaseDependencies.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
+import { retireReleases } from '../retireRelease/retireRelease.js';
 import { authorizeSelectionEnrollment } from '../retireRelease/selectionRetirement.js';
 import {
   clearOwnerStartupCheckpoints,
@@ -109,11 +115,14 @@ const initializeAggregateReleases = Effect.fn(
         // Hosted readiness covers every release. A local or self-hosted deployment
         // opens releases participating in subscriptions or Actor dispatch.
         const isAggregateEligible = (aggregateVersion: number) =>
-          !isReleaseClosed(kv, { aggregateName, aggregateVersion });
+          !isReleaseClosed(kv, { aggregateName, aggregateVersion }) &&
+          !isDeclaredRetired(system, { aggregateName, aggregateVersion });
         const isServiceEligible = (
           serviceName: string,
           serviceVersion: number,
-        ) => !isReleaseClosed(kv, { serviceName, serviceVersion });
+        ) =>
+          !isReleaseClosed(kv, { serviceName, serviceVersion }) &&
+          !isDeclaredRetired(system, { serviceName, serviceVersion });
         const dispatcher = aggregate.scheduleDispatcher;
         const releases = Object.values(aggregate.releases).filter(
           ({ version, subscriptions }) =>
@@ -255,14 +264,21 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     const services = scheduledOnly
       ? []
       : (hosted?.owners?.services ??
-        Object.values(
-          mapValues(system.services, (service, serviceName) => ({
-            serviceName,
-            startupVersions: Object.values(service.releases).map(
-              release => release.version,
-            ),
-          })),
-        ));
+        Object.entries(system.services).flatMap(([serviceName, service]) => {
+          const startupVersions = Object.values(service.releases)
+            .filter(
+              release =>
+                !release.retired &&
+                !isReleaseClosed(kv, {
+                  serviceName,
+                  serviceVersion: release.version,
+                }),
+            )
+            .map(release => release.version);
+          return startupVersions.length === 0
+            ? []
+            : [{ serviceName, startupVersions }];
+        }));
 
     const serviceStartups = new Map(
       services.map(service => [
@@ -319,7 +335,13 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     // extend this wait.
     for (const [serviceName, startupVersions] of serviceStartups) {
       for (const serviceVersion of startupVersions) {
-        if (isReleaseClosed(kv, { serviceName, serviceVersion })) continue;
+        const release = { serviceName, serviceVersion };
+        if (
+          isReleaseClosed(kv, release) ||
+          isDeclaredRetired(system, release)
+        ) {
+          continue;
+        }
         const checkpoint =
           prefix + JSON.stringify(['service', serviceName, serviceVersion]);
         if (kv.get(checkpoint) === true) continue;
@@ -366,10 +388,7 @@ const completeOwnerStartup = makeTx('SystemRepo.completeOwnerStartup')(
     }
     // Local applications can open after owner readiness. Hosted applications
     // wait for deployment activation.
-    if (!pending.hosted) {
-      recordSelectionReadiness(kv, system, 'ready');
-      return pending;
-    }
+    if (!pending.hosted) return pending;
     clearOwnerStartupCheckpoints(kv, pending);
     const completed = {
       hash: system.hash,
@@ -510,13 +529,16 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       return yield* makeZerospinError('system-spec-not-accepted');
     }
     if (pending && isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-      db.transaction(() => {
-        if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) return;
-        if (pending && !pending.hosted) {
-          clearOwnerStartupCheckpoints(kv, pending);
-        }
-        kv.delete(PENDING_OWNER_INITIALIZATION);
-      });
+      if (pending.hosted) {
+        // The hosted receipt publishes readiness and retirement separately.
+        db.transaction(() => {
+          if (isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+            kv.delete(PENDING_OWNER_INITIALIZATION);
+          }
+        });
+      } else {
+        yield* activateInitializedOwners(db, { kv, system, pending });
+      }
     }
     return [];
   },
@@ -536,6 +558,34 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       ),
     ),
 );
+
+/** Publish local readiness and close declared groups under the exact owner-attempt guard. */
+const activateInitializedOwners = makeTx(
+  'SystemRepo.activateInitializedOwners',
+)(function* (
+  tx: ITx<typeof systemRepoDbConfig>,
+  props: {
+    kv: SyncKvStorage;
+    system: ISystemSpec;
+    pending: IOwnerInitialization;
+  },
+) {
+  const { kv, system, pending } = props;
+  yield* requireOwnerAttempt(kv, pending);
+  yield* requireCurrentSystemSpec(tx, system.hash);
+  if (!pending.hosted) {
+    const { retained } = yield* readAcceptedSystemSpecs(tx);
+    const groups = yield* checkExecutableReleaseDependencies({
+      spec: system,
+      retained,
+      kv,
+    });
+    for (const group of groups) retireReleases(kv, group);
+    recordSelectionReadiness(kv, system, 'ready');
+    clearOwnerStartupCheckpoints(kv, pending);
+  }
+  kv.delete(PENDING_OWNER_INITIALIZATION);
+});
 
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   joinOwnerStartup: IJoinOwnerStartup;

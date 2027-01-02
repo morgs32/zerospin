@@ -26,19 +26,24 @@ import {
   authorizeSelectionEnrollment,
   readEligibleSelectionBinding,
 } from '../retireRelease/selectionRetirement.js';
-import { selectionReadinessKey } from '../selectionReadiness.js';
+import {
+  isHistoryOnlyBeforeActivation,
+  selectionReadinessKey,
+} from '../selectionReadiness.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 const enrollmentPrefix = 'pending-selection-enrollment/';
 const aggregatePrefix = enrollmentPrefix + 'aggregate/';
 const servicePrefix = enrollmentPrefix + 'service/';
 
-function hasClosedRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
+function hasUnavailableRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
   const { aggregateName, aggregateVersion, serviceName, serviceVersion } =
     binding;
   return (
     isReleaseClosed(kv, { aggregateName, aggregateVersion }) ||
-    isReleaseClosed(kv, { serviceName, serviceVersion })
+    isReleaseClosed(kv, { serviceName, serviceVersion }) ||
+    isHistoryOnlyBeforeActivation(kv, { aggregateName, aggregateVersion }) ||
+    isHistoryOnlyBeforeActivation(kv, { serviceName, serviceVersion })
   );
 }
 
@@ -88,7 +93,7 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
         )
         .find(
           ({ binding, catalogHash, subscriber }) =>
-            !hasClosedRelease(kv, binding) &&
+            !hasUnavailableRelease(kv, binding) &&
             (catalogHash === hash ||
               kv.get(selectionReadinessKey(subscriber)) !== 'pending'),
         );
