@@ -13,7 +13,6 @@ export const operatorV1 = makeActor({
   db,
   authentication: sharedOperatorV1.authentication,
   exposedModels: { reservation: reservationV1 },
-  session: {},
   selections: { reservation: db.findMany(reservationV1) },
   contracts: { performReservationWork: performReservationWorkV1 },
 });

@@ -50,7 +50,7 @@ export const decodeServiceAccess = Effect.fn(
   if (
     !actor ||
     actor.version !== actorVersion ||
-    (origin === 'session' && !actor.session)
+    (origin === 'session' && !actor.exposedModels)
   ) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
@@ -184,7 +184,7 @@ export const authorizeServiceSession = Effect.fn(
   const { actor, release, facts } = subject;
   const { name: serviceName, version: serviceVersion } = release;
   yield* checkServiceAccess({ subject, db, execution, materialization });
-  const initialize = actor.session?.initialize;
+  const initialize = actor.initialize;
   if (!initialize) return { serviceSessionLock };
   const payload = yield* runAuthoredCallback({
     code: 'service-initialization-failed',

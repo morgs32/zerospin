@@ -53,7 +53,6 @@ const cartActor = makeActor({
   version: 1,
   db: userDb,
   exposedModels: userDb.models,
-  session: {},
   authentication: shoppingLogin,
   authorize: ({ identity, aggregateId }) =>
     identity.userId === aggregateId

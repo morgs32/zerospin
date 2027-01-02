@@ -37,7 +37,6 @@ const socketBatchViewer = makeActor({
         identity: { userId: credentials },
       }),
   },
-  session: {},
   exposedModels: batchModels,
   selections: {
     reservation: batchDb.findMany(reservationV1, {

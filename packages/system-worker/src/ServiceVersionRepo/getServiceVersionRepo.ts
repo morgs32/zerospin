@@ -12,7 +12,8 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
   'SERVICE_VERSION_REPO',
   (worker, key) =>
     ({
-      reconcileScheduleWake: () => worker.reconcileServiceScheduleWake(key),
+      activateScheduling: actors =>
+        worker.activateServiceScheduling(key, actors),
       awaitStartup: (...args) => worker.awaitServiceStartup(key, ...args),
       executeServiceQuery: (...args) =>
         worker.executeServiceQuery(key, ...args),
@@ -47,7 +48,7 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
         worker.getServiceVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       IServiceVersionRepo,
-      | 'reconcileScheduleWake'
+      | 'activateScheduling'
       | 'awaitStartup'
       | 'executeServiceQuery'
       | 'checkSessionAccess'

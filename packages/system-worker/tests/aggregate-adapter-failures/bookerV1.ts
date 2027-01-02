@@ -14,7 +14,6 @@ export const bookerV1 = makeActor({
   db,
   authentication: viewerV1.authentication,
   exposedModels: { reservation: reservationV1 },
-  session: {},
   selections: { reservation: db.findMany(reservationV1) },
   contracts: { reserve: reserveV1 },
 });

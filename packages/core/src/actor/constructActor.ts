@@ -1,4 +1,4 @@
-import { encodeShape, makeShapeCodecs } from '@zerospin/shapes';
+import { encodeShape } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import '@zerospin/server-only';
 import * as Schema from 'effect/Schema';
@@ -23,12 +23,9 @@ import {
   selectionFields,
 } from '../identity/actorClaimsSchema.ts';
 import { AuthenticationPolicySchema } from '../identity/AuthenticationPolicySchema.ts';
-import {
-  isIdentityField,
-  type IIdentityShape,
-} from '../identity/makeIdentity.ts';
 import { isModel } from '../models/make/makeModel.ts';
 import {
+  captureProjectionSource,
   captureSelections,
   isProjectionDescription,
   QueryDbSchema,
@@ -37,7 +34,7 @@ import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 import { serializeAccessSchema } from './ActorAccessSchema.ts';
 import { isBackgroundActor } from './isSubscriptionActor.ts';
-import { matchesMembershipIdentity } from './matchesMembershipIdentity.ts';
+import { matchesIdentityColumns } from './matchesIdentityColumns.ts';
 import type { IAccessSchema } from './types.ts';
 
 class ActorRelease {
@@ -48,18 +45,17 @@ class ActorRelease {
     readonly historicalContracts: IAnyContracts,
   ) {}
   declare readonly authentication?: typeof AuthenticationPolicySchema.Type;
-  declare readonly session?: typeof SessionSchema.Type;
+  declare readonly initialize?: typeof SessionInitializerSchema.Type;
   #bindings?: ReturnType<typeof compileIdentityBindings>;
 
   get identityBindings() {
     if (!this.authentication) return undefined;
     return (this.#bindings ??= compileIdentityBindings({
       actorName: this.name,
-      contracts: this.session?.initialize
+      contracts: this.initialize
         ? {
             ...this.contracts,
-            [this.session.initialize.command.commandName]:
-              this.session.initialize.command,
+            [this.initialize.command.commandName]: this.initialize.command,
           }
         : this.contracts,
       historicalContracts: this.historicalContracts,
@@ -84,30 +80,15 @@ const ExposedModelsSchema = Schema.Record(
   Schema.String,
   Schema.declare(isModel),
 );
-const SessionSchema = Schema.Struct({
-  initialize: Schema.optionalKey(
-    Schema.Struct({
-      command: Schema.Union([
-        Schema.declare(isAggregateContract),
-        Schema.declare(isServiceContract),
-      ]),
-      payload: FunctionSchema,
-    }),
-  ),
-});
-const OwnerWide = Schema.Struct({
-  identityShape: Schema.declare(
-    (value: unknown): value is IIdentityShape =>
-      typeof value === 'object' &&
-      value !== null &&
-      Object.keys(value).length > 0 &&
-      Object.values(value).every(isIdentityField),
-  ),
-  identity: Schema.JsonObject,
+const SessionInitializerSchema = Schema.Struct({
+  command: Schema.Union([
+    Schema.declare(isAggregateContract),
+    Schema.declare(isServiceContract),
+  ]),
+  payload: FunctionSchema,
 });
 const ActorFields = {
-  ownerWide: Schema.optionalKey(OwnerWide),
-  membership: Schema.optionalKey(Schema.NonEmptyString),
+  identities: Schema.optionalKey(Schema.declare(isProjectionDescription)),
   version: VersionSchema,
   db: QueryDbSchema,
   selections: Schema.Record(
@@ -115,7 +96,7 @@ const ActorFields = {
     Schema.declare(isProjectionDescription),
   ),
   guards: Schema.optionalKey(OwnerGuardsSchema),
-  session: Schema.optionalKey(SessionSchema),
+  initialize: Schema.optionalKey(SessionInitializerSchema),
   authentication: Schema.optionalKey(AuthenticationPolicySchema),
   accessSchema: Schema.optionalKey(
     Schema.declare(
@@ -179,7 +160,9 @@ export function constructAggregateActor(
     ),
     decoded,
     previous,
-    address: { aggregateId: Schema.String },
+    address: decoded.subscribable
+      ? { serviceName: Schema.String }
+      : { aggregateId: Schema.String },
     makeIdentityEnvelope: aggregateIdentityClaims,
   });
 }
@@ -199,10 +182,9 @@ export function constructServiceActor(
     ),
     decoded,
     previous,
-    address:
-      decoded.exposedModels && !decoded.authentication
-        ? { aggregateId: Schema.String }
-        : {},
+    address: decoded.subscribable
+      ? { aggregateName: Schema.String, aggregateId: Schema.String }
+      : {},
     makeIdentityEnvelope: actorIdentityClaims,
   });
 }
@@ -239,18 +221,16 @@ function captureActor(props: {
     db,
     selections,
     authentication,
-    session,
+    initialize,
     guards = {},
     authorize,
-    ownerWide,
-    membership,
+    identities,
   } = decoded;
   const { ownedModels = {}, operations = {}, onEvaluatedCommand } = decoded;
   if (
     (!onEvaluatedCommand && (decoded.ownedModels || decoded.operations)) ||
     (onEvaluatedCommand &&
-      (decoded.aggregateApis ||
-        (!ownerWide && (!authentication || !authorize))))
+      (decoded.aggregateApis || !authentication || !authorize))
   ) {
     throw new Error(
       'Actor evaluated command hooks require local authorization',
@@ -279,50 +259,34 @@ function captureActor(props: {
       throw new Error('Scheduled contracts require an Actor evaluation hook');
     assertOrdinaryContracts(decoded.scheduledContracts, 'Actor schedule');
   }
-  if (ownerWide) {
-    if (
-      authentication ||
-      membership ||
-      session ||
-      decoded.subscribable ||
-      decoded.exposedModels ||
-      authorize ||
-      decoded.accessSchema ||
-      decoded.aggregateApis ||
-      Object.keys(contracts).length ||
-      Object.keys(actor.historicalContracts).length ||
-      Object.keys(guards).length ||
-      Object.keys(selections).length
-    ) {
-      throw new Error(
-        'Owner-wide Actor declaration cannot grant Session, subscription, selection or command access',
-      );
-    }
-    Schema.decodeUnknownSync(
-      makeShapeCodecs(ownerWide.identityShape).portableCompleteCodec,
-      { onExcessProperty: 'error' },
-    )(ownerWide.identity);
-    Object.freeze(ownerWide.identity);
-    Object.freeze(ownerWide);
-    return Object.assign(actor, { ...decoded, guards, capturedSelections: {} });
-  }
-  if (membership) {
-    const model = db.models[membership];
+  const capturedIdentities = identities
+    ? previous?.identities === identities
+      ? previous.capturedIdentities
+      : captureProjectionSource(identities)
+    : undefined;
+  if (capturedIdentities) {
+    const { model, joinedModels } = capturedIdentities;
     if (
       !authentication ||
-      !model ||
-      !matchesMembershipIdentity(
+      (Array.isArray(capturedIdentities.definition.config) &&
+        capturedIdentities.definition.config[0] === 'sql-selection-v2') ||
+      !matchesIdentityColumns(
         encodeShape(authentication.identity),
         encodeShape(model.propertiesShape),
+      ) ||
+      [model.modelName, ...joinedModels].some(
+        name =>
+          ownedModels[name] ||
+          capturedIdentities.models[name] !== db.models[name],
       )
     ) {
       throw new Error(
-        `Actor ${name} membership must supply its complete identity`,
+        `Actor ${name} identities must read owner models and supply its complete identity`,
       );
     }
   }
-  if (session?.initialize) {
-    const { command } = session.initialize;
+  if (initialize) {
+    const { command } = initialize;
     if (
       !(actor.kind === 'aggregate'
         ? isAggregateContract(command)
@@ -360,11 +324,9 @@ function captureActor(props: {
     ...decoded,
     guards,
     capturedSelections,
+    ...(capturedIdentities ? { capturedIdentities } : {}),
   });
-  if (
-    'subscribable' in decoded ||
-    (decoded.exposedModels && !(authentication && session))
-  ) {
+  if ('subscribable' in decoded || (decoded.exposedModels && !authentication)) {
     if (!isBackgroundActor(captured)) {
       throw new Error('Subscription requires a read-only Actor');
     }
@@ -373,8 +335,8 @@ function captureActor(props: {
   if (!authentication) {
     throw new Error(`Actor ${name} requires authentication with makeIdentity`);
   }
-  if (session && !decoded.exposedModels) {
-    throw new Error('Session requires exposedModels on the Actor');
+  if (initialize && !decoded.exposedModels) {
+    throw new Error('Session initializer requires exposedModels on the Actor');
   }
   if (decoded.accessSchema && (!authorize || authorize === allow)) {
     throw new Error('An accessSchema requires an authorize policy');
@@ -388,8 +350,7 @@ function captureActor(props: {
   if (
     previous?.authentication &&
     ((authorize && authorize !== allow && authorize === previous.authorize) ||
-      (session?.initialize &&
-        session.initialize.payload === previous.session?.initialize?.payload) ||
+      (initialize && initialize.payload === previous.initialize?.payload) ||
       (onEvaluatedCommand &&
         onEvaluatedCommand === previous.onEvaluatedCommand) ||
       Object.keys(guards).some(name => guards[name] === previous.guards[name]))

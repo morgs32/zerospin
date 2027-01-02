@@ -33,19 +33,20 @@ import type {
 } from '../aggregateProjection/types.js';
 import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVersionChain.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
+import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
-import { setActorMembershipDemand } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
-import { makeActorDemand } from '../projection/makeActorDemand.js';
+import { requiresActorPositionReplay } from '../projection/evaluateActorAtPosition.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
-import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
+import { makeActorLifetime } from '../projection/makeActorLifetime.js';
+import { registerScheduleAlarm } from '../projection/registerScheduleAlarm.js';
 import { AggregateChains } from '../repoServices/AggregateChains.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
@@ -108,9 +109,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.aggregateIndex,
     genesis: () =>
-      this.#declaredActor()?.onEvaluatedCommand
-        ? genesisDispositionChainHash()
-        : undefined,
+      this.#requiresReplay() ? genesisDispositionChainHash() : undefined,
     resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
@@ -135,58 +134,65 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     ownerRepo: getAggregateVersionRepo({ key: this.key }),
   });
 
-  readonly #scheduleWake = registerCommandScheduleWake({
-    db: () => this.db,
-    key: this.key,
-    hook: `actor:${this.key.actorName}`,
-    wake: makeWakeRegistry(this.repoAlarms),
-    caughtUp: Effect.gen({ self: this }, function* () {
-      const { systemId, aggregateName, aggregateId } = this.key;
-      const chain = yield* getAggregateChain({
-        key: { systemId, aggregateName, aggregateId },
-      });
-      const { lastIndex } = yield* Effect.promise(() =>
-        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      const through = this.#materializedIndex();
-      return (
-        through >=
-        Math.min(lastIndex, this.#demand.withdrawalBound() ?? lastIndex)
-      );
-    }),
-    recover: occurrence =>
-      Effect.gen({ self: this }, function* () {
+  readonly #scheduling = this.#registerScheduling();
+
+  #registerScheduling() {
+    return registerScheduleAlarm({
+      db: () => this.db,
+      designated: getCurrentAcceptedSystemSpec().pipe(
+        Effect.map(
+          spec =>
+            spec.aggregates[this.key.aggregateName]?.scheduleDispatcher ===
+            this.key.aggregateVersion,
+        ),
+      ),
+      hook: `actor:${this.key.actorName}`,
+      wake: makeWakeRegistry(this.repoAlarms),
+      caughtUp: Effect.gen({ self: this }, function* () {
         const { systemId, aggregateName, aggregateId } = this.key;
         const chain = yield* getAggregateChain({
           key: { systemId, aggregateName, aggregateId },
         });
-        const admission = yield* Effect.promise(() =>
-          chain.readScheduledCommandAdmission(occurrence),
+        const { lastIndex } = yield* Effect.promise(() =>
+          chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
-        return admission !== null;
+        return this.#materializedIndex() >= lastIndex;
       }),
-    admit: offer =>
-      Effect.gen({ self: this }, function* () {
-        const { systemId, aggregateName, aggregateVersion, aggregateId } =
-          this.key;
-        const chain = yield* getAggregateChain({
-          key: { systemId, aggregateName, aggregateId },
-        });
-        return yield* Effect.promise(() =>
-          chain.admitScheduledAggregateCommand({
-            ...offer,
-            aggregateName,
-            aggregateVersion,
-            aggregateId,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-      }),
-  });
+      recover: occurrence =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, aggregateName, aggregateId } = this.key;
+          const chain = yield* getAggregateChain({
+            key: { systemId, aggregateName, aggregateId },
+          });
+          const admission = yield* Effect.promise(() =>
+            chain.readScheduledCommandAdmission(occurrence),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          return admission !== null;
+        }),
+      admit: offer =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, aggregateName, aggregateVersion, aggregateId } =
+            this.key;
+          const chain = yield* getAggregateChain({
+            key: { systemId, aggregateName, aggregateId },
+          });
+          return yield* Effect.promise(() =>
+            chain.admitScheduledAggregateCommand({
+              ...offer,
+              aggregateName,
+              aggregateVersion,
+              aggregateId,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
+  }
 
   readonly #socket = aggregateRepoSocket({
     ctx: this.ctx,
     key: this.key,
     activate: this.activate,
+    ensureActor: () => this.#lifetime.ensure(),
     status: () => this.#enrollment.status(),
     head: () => this.#materializedCheckpoint(),
     recovery: this.recoveryRegistry,
@@ -216,14 +222,12 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  readonly #demand = makeActorDemand({
+  readonly #lifetime = makeActorLifetime({
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
-    sessionSockets: this.#socket.active,
     actor: this.key,
     enrollment: this.#enrollment,
     versionChain: getLocalAggregateVersionChain({ key: this.key }),
-    materializedIndex: () => this.#materializedIndex(),
     checkpoint: () => {
       const head = this.#materializedCheckpoint();
       if (!head) {
@@ -236,22 +240,10 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     },
   });
 
-  async setMembershipDemand(...input: [wanted: boolean, through: number]) {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      setActorMembershipDemand({
-        input,
-        actor: () => this.#declaredActor(),
-        identity: this.key.identity,
-        activate: this.activate,
-        set: this.#demand.setMembership,
-      }).pipe(makeWorkerRpcEnvelope),
-    );
-  }
-
   async wakeActorSchedules(): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+      this.#scheduling.reconcile.pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -260,18 +252,12 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   > {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(
-        Effect.gen({ self: this }, function* () {
-          if (
-            this.#declaredActor()?.onEvaluatedCommand &&
-            this.#demand.active()
-          ) {
-            yield* this.#enrollment.start();
-          }
-          return this.#enrollment.status();
-        }),
-      ),
+      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
     );
+  }
+
+  #requiresReplay(): boolean {
+    return requiresActorPositionReplay(this.#declaredActor());
   }
 
   #declaredActor() {
@@ -283,19 +269,18 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     return actor?.version === this.key.actorVersion ? actor : undefined;
   }
 
-  /** The owner release requests its declared identity, without issuing a Session. */
-  async startOwnerWideActivation() {
+  /** The owner release hands off a discovered identity. */
+  async ensureDiscoveredActor() {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(
         Effect.gen({ self: this }, function* () {
           const actor = this.#declaredActor();
-          if (!actor?.ownerWide) {
+          if (!actor?.identities) {
             return yield* makeZerospinError('actor-capability-mismatch');
           }
           yield* validateActorIdentity({ actor, identity: this.key.identity });
           yield* Effect.promise(this.activate);
-          yield* this.#demand.setOwnerWide();
-          yield* this.#enrollment.start();
+          yield* this.#lifetime.ensure();
         }),
       ),
     );
@@ -348,13 +333,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     void,
     IZerospinError | IZerospinErrorJson
   > {
-    return Effect.gen({ self: this }, function* () {
-      this.#socket.discardDetachedAdmissions();
-      if (!this.#demand.active()) return;
-      if (this.#declaredActor()?.session) {
-        yield* this.#enrollment.start();
-      }
-    });
+    return Effect.sync(() => this.#socket.discardDetachedAdmissions());
   }
 
   actorVersionRepoFanoutSubscriber(
@@ -369,28 +348,21 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
         RpcTarget,
         managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
         encodeRpcOutcome: makeWorkerRpcEnvelope,
-        receive: ({ rows }, source) =>
+        receive: ({ rows }) =>
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
-              this.#demand.applyPage({
+              applyEvaluatedCommands({
                 rows,
-                index: row => row.aggregateIndex,
-                temporary: source === 'pull' && !this.#demand.active(),
-                apply: demandedRows =>
-                  applyEvaluatedCommands({
-                    rows: demandedRows,
-                    db: this.db,
-                    key: this.key,
-                  }).pipe(
-                    Effect.tap(range =>
-                      Effect.sync(() => {
-                        if (range) this.#socket.publish(range, demandedRows);
-                      }),
-                    ),
-                    Effect.asVoid,
-                  ),
+                db: this.db,
+                key: this.key,
+              }).pipe(this.#scheduling.commitProjection),
+            ),
+            Effect.tap(range =>
+              Effect.sync(() => {
+                if (range) this.#socket.publish(range, rows);
               }),
             ),
+            Effect.asVoid,
           ),
       }),
     );

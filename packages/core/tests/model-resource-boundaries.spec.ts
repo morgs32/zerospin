@@ -1128,7 +1128,6 @@ describe('Actor SQL selections', () => {
         version: 1,
         db,
         exposedModels: db.models,
-        session: {},
         authentication,
         accessSchema: Schema.Struct({ department: Schema.String }),
         authorize: () => Effect.succeed({ department: 'books' }),
@@ -1222,7 +1221,6 @@ describe('Contract read projections', () => {
         version: 1,
         db: graphDb,
         exposedModels: { ...folderModels, entry: limited },
-        session: {},
         authentication: {
           identity: makeIdentity({ userId: primitives.text() }),
           credentialsSchema: Schema.String,

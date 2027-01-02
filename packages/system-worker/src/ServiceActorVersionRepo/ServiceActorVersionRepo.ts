@@ -16,19 +16,20 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { setActorMembershipDemand } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
 import { catchUpActorForSnapshot } from '../projection/catchUpActorForSnapshot.js';
-import { makeActorDemand } from '../projection/makeActorDemand.js';
+import { requiresActorPositionReplay } from '../projection/evaluateActorAtPosition.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
-import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
+import { makeActorLifetime } from '../projection/makeActorLifetime.js';
+import { registerScheduleAlarm } from '../projection/registerScheduleAlarm.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -99,9 +100,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.serviceIndex,
     genesis: () =>
-      this.#declaredActor()?.onEvaluatedCommand
-        ? genesisDispositionChainHash()
-        : undefined,
+      this.#requiresReplay() ? genesisDispositionChainHash() : undefined,
     resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
@@ -129,56 +128,64 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     ownerRepo: getServiceVersionRepo({ key: this.key }),
   });
 
-  readonly #scheduleWake = registerCommandScheduleWake({
-    db: () => this.db,
-    key: this.key,
-    hook: `actor:${this.key.actorName}`,
-    wake: makeWakeRegistry(this.repoAlarms),
-    caughtUp: Effect.gen({ self: this }, function* () {
-      const { systemId, serviceName } = this.key;
-      const chain = yield* getServiceChain({ key: { systemId, serviceName } });
-      const { lastIndex } = yield* Effect.promise(() =>
-        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      const through = this.#materializedIndex();
-      return (
-        through >=
-        Math.min(lastIndex, this.#demand.withdrawalBound() ?? lastIndex)
-      );
-    }),
-    recover: occurrence =>
-      Effect.gen({ self: this }, function* () {
+  readonly #scheduling = this.#registerScheduling();
+
+  #registerScheduling() {
+    return registerScheduleAlarm({
+      db: () => this.db,
+      designated: getCurrentAcceptedSystemSpec().pipe(
+        Effect.map(
+          spec =>
+            spec.services[this.key.serviceName]?.scheduleDispatcher ===
+            this.key.serviceVersion,
+        ),
+      ),
+      hook: `actor:${this.key.actorName}`,
+      wake: makeWakeRegistry(this.repoAlarms),
+      caughtUp: Effect.gen({ self: this }, function* () {
         const { systemId, serviceName } = this.key;
         const chain = yield* getServiceChain({
           key: { systemId, serviceName },
         });
-        const admission = yield* Effect.promise(() =>
-          chain.readScheduledCommandAdmission(occurrence),
+        const { lastIndex } = yield* Effect.promise(() =>
+          chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
-        return admission !== null;
+        return this.#materializedIndex() >= lastIndex;
       }),
-    admit: offer =>
-      Effect.gen({ self: this }, function* () {
-        const { systemId, serviceName, serviceVersion } = this.key;
-        const chain = yield* getServiceChain({
-          key: { systemId, serviceName },
-        });
-        return yield* Effect.promise(() =>
-          chain.admitScheduledServiceCommand({
-            ...offer,
-            serviceName,
-            serviceVersion,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-      }),
-  });
+      recover: occurrence =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, serviceName } = this.key;
+          const chain = yield* getServiceChain({
+            key: { systemId, serviceName },
+          });
+          const admission = yield* Effect.promise(() =>
+            chain.readScheduledCommandAdmission(occurrence),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          return admission !== null;
+        }),
+      admit: offer =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, serviceName, serviceVersion } = this.key;
+          const chain = yield* getServiceChain({
+            key: { systemId, serviceName },
+          });
+          return yield* Effect.promise(() =>
+            chain.admitScheduledServiceCommand({
+              ...offer,
+              serviceName,
+              serviceVersion,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
+  }
 
   readonly #socket = serviceRepoSocket({
     ctx: this.ctx,
     key: this.key,
     activate: this.activate,
     status: () => this.#enrollment.status(),
-    startEnrollment: () => this.#enrollment.start(),
+    ensureActor: () => this.#lifetime.ensure(),
     head: () => this.#materializedCheckpoint(),
     recovery: this.recoveryRegistry,
     alarms: this.repoAlarms,
@@ -219,14 +226,12 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     return this.#socket.close(socket, 1011, 'service-session-connection-error');
   }
 
-  readonly #demand = makeActorDemand({
+  readonly #lifetime = makeActorLifetime({
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
-    sessionSockets: this.#socket.active,
     actor: this.key,
     enrollment: this.#enrollment,
     versionChain: getLocalServiceVersionChain({ key: this.key }),
-    materializedIndex: () => this.#materializedIndex(),
     checkpoint: () => {
       const head = this.db.select().from(this.schema.materializationHead).get();
       if (!head) {
@@ -239,22 +244,10 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     },
   });
 
-  async setMembershipDemand(...input: [wanted: boolean, through: number]) {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      setActorMembershipDemand({
-        input,
-        actor: () => this.#declaredActor(),
-        identity: this.key.identity,
-        activate: this.activate,
-        set: this.#demand.setMembership,
-      }).pipe(makeWorkerRpcEnvelope),
-    );
-  }
-
   async wakeActorSchedules(): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+      this.#scheduling.reconcile.pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -263,18 +256,12 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   > {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(
-        Effect.gen({ self: this }, function* () {
-          if (
-            this.#declaredActor()?.onEvaluatedCommand &&
-            this.#demand.active()
-          ) {
-            yield* this.#enrollment.start();
-          }
-          return this.#enrollment.status();
-        }),
-      ),
+      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
     );
+  }
+
+  #requiresReplay(): boolean {
+    return requiresActorPositionReplay(this.#declaredActor());
   }
 
   #declaredActor() {
@@ -285,19 +272,18 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     return actor?.version === this.key.actorVersion ? actor : undefined;
   }
 
-  /** The owner release requests its declared identity, without issuing a Session. */
-  async startOwnerWideActivation() {
+  /** The owner release hands off a discovered identity. */
+  async ensureDiscoveredActor() {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(
         Effect.gen({ self: this }, function* () {
           const actor = this.#declaredActor();
-          if (!actor?.ownerWide) {
+          if (!actor?.identities) {
             return yield* makeZerospinError('actor-capability-mismatch');
           }
           yield* validateActorIdentity({ actor, identity: this.key.identity });
           yield* Effect.promise(this.activate);
-          yield* this.#demand.setOwnerWide();
-          yield* this.#enrollment.start();
+          yield* this.#lifetime.ensure();
         }),
       ),
     );
@@ -322,19 +308,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     void,
     IZerospinError | IZerospinErrorJson
   > {
-    return Effect.gen({ self: this }, function* () {
-      this.#socket.discardDetachedAdmissions();
-      if (!this.#demand.active()) return;
-      if (this.#declaredActor()?.session) {
-        yield* this.#enrollment.start();
-      }
-      if (this.#enrollment.status().status !== 'ready') return;
-      yield* Effect.promise(() =>
-        this.actorVersionRepoFanoutSubscriber(this.key).catchup(
-          this.#demand.withdrawalBound(),
-        ),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-    });
+    return Effect.sync(() => this.#socket.discardDetachedAdmissions());
   }
 
   actorVersionRepoFanoutSubscriber(
@@ -352,16 +326,11 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         receive: ({ rows }) =>
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
-              this.#demand.applyPage({
+              applyEvaluatedCommands({
                 rows,
-                index: row => row.serviceIndex,
-                apply: demandedRows =>
-                  applyEvaluatedCommands({
-                    rows: demandedRows,
-                    db: this.db,
-                    key: this.key,
-                  }),
-              }),
+                db: this.db,
+                key: this.key,
+              }).pipe(this.#scheduling.commitProjection),
             ),
             Effect.tap(() => Effect.sync(() => this.#socket.wake())),
           ),
@@ -385,7 +354,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     return this.#pinnedReads.run('getSnapshot', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         Effect.gen({ self: this }, function* () {
-          if (this.#declaredActor()?.onEvaluatedCommand) {
+          if (this.#requiresReplay()) {
             const chain = yield* getLocalServiceVersionChain({ key: this.key });
             yield* catchUpActorForSnapshot({
               checkpoint: () => this.#materializedIndex(),
@@ -396,7 +365,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
                   db: this.db,
                   key: this.key,
                   rows,
-                }).pipe(this.recoveryRegistry.commitWithRecovery),
+                }).pipe(this.#scheduling.commitProjection),
             });
             return;
           }

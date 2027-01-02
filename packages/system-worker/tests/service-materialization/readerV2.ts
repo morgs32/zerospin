@@ -8,7 +8,7 @@ import { reader } from './readerV1.ts';
 export const replayGuard = vi.fn();
 export const readerV2 = upgradeActor({
   from: reader,
-  session: null,
+  exposedModels: null,
   contracts: { reserve: null },
   up: {
     access: access => ({

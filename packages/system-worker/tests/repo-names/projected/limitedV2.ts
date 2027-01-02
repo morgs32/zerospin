@@ -19,6 +19,6 @@ export const limitedV2 = upgradeActor({
     reservation: db.findMany(reservationV1),
     reservationObservation: db.findMany(reservationObservationV1),
   },
-  session: null,
+  exposedModels: null,
   contracts: { recordReservation: null },
 });

@@ -226,11 +226,13 @@ export function makeServiceReleaseWorker(
       );
     }
 
-    async reconcileServiceScheduleWake(
-      key: Parameters<IServiceOperations['reconcileServiceScheduleWake']>[0],
-    ): ReturnType<IServiceOperations['reconcileServiceScheduleWake']> {
+    async activateServiceScheduling(
+      ...[key, actors]: Parameters<
+        IServiceOperations['activateServiceScheduling']
+      >
+    ): ReturnType<IServiceOperations['activateServiceScheduling']> {
       const repo = await this.#getServiceVersionRepo(key);
-      return ownerReply(repo.reconcileScheduleWake());
+      return ownerReply(repo.activateScheduling(actors));
     }
 
     async awaitServiceStartup(
@@ -494,13 +496,6 @@ export function makeServiceReleaseWorker(
     ): ReturnType<IServiceOperations['getServiceVersionArchiveTableRows']> {
       const repo = await this.#getServiceVersionArchive(key);
       return ownerReply(repo.getRepoTableRows(...args));
-    }
-
-    async wakeServiceActorSchedules(
-      ...[key]: Parameters<IServiceOperations['wakeServiceActorSchedules']>
-    ): ReturnType<IServiceOperations['wakeServiceActorSchedules']> {
-      const repo = await this.#getServiceActorVersionRepo(key);
-      return ownerReply(repo.wakeActorSchedules());
     }
 
     async getServiceActorVersionRepoTableRows(

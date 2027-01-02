@@ -20,7 +20,6 @@ export const capabilityViewerV1 = makeActor({
   version: 1,
   db: reservationQueries,
   exposedModels: { reservation },
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),

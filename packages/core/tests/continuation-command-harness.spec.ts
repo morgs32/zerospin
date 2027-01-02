@@ -374,7 +374,6 @@ describe('Aggregate operation inventory', () => {
           db,
           selections: { request: db.findMany(request) },
           exposedModels: { request },
-          session: {},
           authentication: {
             identity: makeIdentity({ userId: primitives.text() }),
             credentialsSchema: Schema.String,

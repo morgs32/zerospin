@@ -8,8 +8,8 @@ const storageProperties = [
   'unique',
 ] as const;
 
-/** Membership supplies each identity field from the same-named model column. */
-export function matchesMembershipIdentity(
+/** Discovery supplies each identity field from the same-named model column. */
+export function matchesIdentityColumns(
   identity: IEncodedShape,
   properties: IEncodedShape,
 ): boolean {

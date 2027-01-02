@@ -46,8 +46,12 @@ import {
   type systemRepoDbConfig,
 } from '../systemRepoDbConfig.js';
 
+import {
+  activateScheduling,
+  readSchedulerActivation,
+  SCHEDULER_ACTIVATION_KEY,
+} from './activateScheduling.js';
 import { initializeInstanceSelections } from './initializeSelections.js';
-import { wakeScheduledReleases } from './wakeScheduledReleases.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   function* (db: IDb<typeof systemRepoDbConfig>) {
@@ -471,55 +475,62 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       pending = yield* joinOwnerStartup(
         ownerAttempt,
         Effect.gen(function* () {
-          const pending = ownerAttempt;
-          // 2 — Service startup can yield to a competing deployment. Recheck the
-          // pending record before visiting existing Aggregate instances.
-          const startOwners = hosted
-            ? hosted.owners !== null
-            : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
-          const schedules = [
-            ...Object.values(system.aggregates),
-            ...Object.values(system.services),
-          ].some(owner => owner.scheduleDispatcher !== undefined);
-          if (startOwners || schedules) {
-            yield* initializeServices(
-              systemId,
-              system,
-              pending,
-              kv,
-              db,
-              !startOwners,
-            );
-          }
-          yield* requireOwnerAttempt(kv, pending);
-          const initialized =
-            startOwners || schedules
-              ? yield* initializeAggregateReleases({
-                  db,
-                  systemId,
-                  system,
-                  hosted,
-                  kv,
-                  pending,
-                  scheduledOnly: !startOwners,
-                })
-              : undefined;
-          if (initialized) {
-            return yield* completeOwnerStartup(db, {
-              kv,
-              pending,
-              system,
-              initialized,
-            });
+          let pending = ownerAttempt;
+          const attemptKey = ownerStartupAttemptKey(pending);
+          if (!readSchedulerActivation(kv, attemptKey)) {
+            // 2 — Service startup can yield to a competing deployment. Recheck the
+            // pending record before visiting existing Aggregate instances.
+            const startOwners = hosted
+              ? hosted.owners !== null
+              : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
+            const schedules = [
+              ...Object.values(system.aggregates),
+              ...Object.values(system.services),
+            ].some(owner => owner.scheduleDispatcher !== undefined);
+            if (startOwners || schedules) {
+              yield* initializeServices(
+                systemId,
+                system,
+                pending,
+                kv,
+                db,
+                !startOwners,
+              );
+            }
+            yield* requireOwnerAttempt(kv, pending);
+            if (startOwners || schedules) {
+              const initialized = yield* initializeAggregateReleases({
+                db,
+                systemId,
+                system,
+                hosted,
+                kv,
+                pending,
+                scheduledOnly: !startOwners,
+              });
+              pending = yield* completeOwnerStartup(db, {
+                kv,
+                pending,
+                system,
+                initialized,
+              });
+            }
           }
           yield* requireCurrentSystemSpec(db, system.hash);
           yield* requireOwnerAttempt(kv, pending);
+          yield* activateScheduling({
+            db,
+            kv,
+            system,
+            systemId,
+            pending,
+            attemptKey,
+          });
           return pending;
         }),
       );
       yield* requireCurrentSystemSpec(db, system.hash);
     }
-    if (pending) yield* wakeScheduledReleases(db, system);
 
     // 3 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.
@@ -533,6 +544,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
         // The hosted receipt publishes readiness and retirement separately.
         db.transaction(() => {
           if (isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+            kv.delete(SCHEDULER_ACTIVATION_KEY);
             kv.delete(PENDING_OWNER_INITIALIZATION);
           }
         });
@@ -585,6 +597,7 @@ const activateInitializedOwners = makeTx(
     recordSelectionReadiness(kv, system, 'ready');
     clearOwnerStartupCheckpoints(kv, pending);
   }
+  kv.delete(SCHEDULER_ACTIVATION_KEY);
   kv.delete(PENDING_OWNER_INITIALIZATION);
 });
 

@@ -17,7 +17,6 @@ export const readerV1 = makeActor({
   db,
   selections: { message: db.findMany(messageV1) },
   exposedModels: db.models,
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.String,

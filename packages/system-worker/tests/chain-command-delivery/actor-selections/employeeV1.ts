@@ -34,7 +34,6 @@ export const employeeV1 = makeActor({
       }),
   },
   exposedModels: { repository: repositoryV1 },
-  session: {},
   contracts: { transfer: aggregateTransferV1 },
   selections: {
     repository: db.findMany(repositoryV1, {

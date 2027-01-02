@@ -77,7 +77,7 @@ export function serviceRepoSocket<R>(props: {
   key: IServiceActorVersionKey;
   activate: () => Promise<void>;
   status: () => IActorInitializationStatus;
-  startEnrollment(): Effect.Effect<void, unknown>;
+  ensureActor(): Effect.Effect<void, unknown>;
   head: () => IServiceCheckpoint | null;
   recovery: IRecoveryRegistry<R>;
   alarms: Pick<IRepoAlarms<R>, 'attach'>;
@@ -96,8 +96,6 @@ export function serviceRepoSocket<R>(props: {
   const admissionFor = (state: IAttachment) =>
     kv.get<IAdmission>(attachmentPrefix + state.generation);
   const isOpen = (socket: WebSocket) => socket.readyState === WebSocket.OPEN;
-  const active = () =>
-    ctx.getWebSockets().some(socket => isOpen(socket) && attachment(socket));
   const send = (socket: WebSocket, message: IServiceSocketServerMessage) =>
     socket.send(encode(message));
 
@@ -366,6 +364,8 @@ export function serviceRepoSocket<R>(props: {
         Effect.gen(function* () {
           yield* requireServiceAccess({ ...key, claims: admission.claims });
           yield* Effect.promise(props.activate);
+          yield* requireUnexpired(admission.claims);
+          yield* props.ensureActor();
           yield* recovery.commitWithRecovery(
             requireUnexpired(admission.claims).pipe(
               Effect.andThen(
@@ -384,7 +384,6 @@ export function serviceRepoSocket<R>(props: {
               ),
             ),
           );
-          yield* props.startEnrollment();
         }),
       ),
     );
@@ -548,7 +547,6 @@ export function serviceRepoSocket<R>(props: {
   }
 
   return {
-    active,
     wake,
     discardDetachedAdmissions,
     fetch: (request: Request) => runWorkerPromise(open(request)),

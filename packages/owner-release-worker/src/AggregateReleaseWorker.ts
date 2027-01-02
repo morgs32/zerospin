@@ -198,14 +198,13 @@ export function makeAggregateReleaseWorker(
       );
     }
 
-    async reconcileAggregateScheduleWake(
-      key: Parameters<
-        IAggregateOperations['reconcileAggregateScheduleWake']
-      >[0],
-    ): ReturnType<IAggregateOperations['reconcileAggregateScheduleWake']> {
-      return ownerReply(
-        this.#getAggregateVersionRepo(key).reconcileScheduleWake(),
-      );
+    async activateAggregateScheduling(
+      ...[key, actors]: Parameters<
+        IAggregateOperations['activateAggregateScheduling']
+      >
+    ): ReturnType<IAggregateOperations['activateAggregateScheduling']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.activateScheduling(actors));
     }
 
     async awaitAggregateStartup(
@@ -466,13 +465,6 @@ export function makeAggregateReleaseWorker(
     ): ReturnType<IAggregateOperations['getAggregateVersionArchiveTableRows']> {
       const repo = this.#getAggregateVersionArchive(key);
       return ownerReply(repo.getRepoTableRows(...args));
-    }
-
-    async wakeAggregateActorSchedules(
-      ...[key]: Parameters<IAggregateOperations['wakeAggregateActorSchedules']>
-    ): ReturnType<IAggregateOperations['wakeAggregateActorSchedules']> {
-      const repo = this.#getAggregateActorVersionRepo(key);
-      return ownerReply(repo.wakeActorSchedules());
     }
 
     async getAggregateActorVersionRepoTableRows(

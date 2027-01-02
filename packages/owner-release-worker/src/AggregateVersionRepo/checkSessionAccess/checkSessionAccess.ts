@@ -36,7 +36,7 @@ export const decodeSessionAccess = Effect.fn(
     !actor?.authentication ||
     !actor.claimsSchema ||
     (subject.origin === 'session' &&
-      (!actor.session || claims.aggregateId !== aggregateId))
+      (!actor.exposedModels || claims.aggregateId !== aggregateId))
   ) {
     return yield* makeZerospinError('session-access-subject-invalid');
   }

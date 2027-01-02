@@ -1,22 +1,33 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import type { AggregateActorVersionRepo } from '@zerospin/system-worker/AggregateActorVersionRepo/AggregateActorVersionRepo';
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, runInDurableObject, SELF } from 'cloudflare:test';
+import {
+  evictDurableObject,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { assert, beforeAll, expect, it, vi } from 'vitest';
+import { assert, beforeAll, expect, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Use the real Worker Session and the test-only Actor Repo binding. */
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
+import { aggregateVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
+import {
+  isWorkerdProject,
+  testIn,
+} from '../../../../packages/system-worker/tests/workerdProject.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
 import { system } from './system.ts';
@@ -24,6 +35,7 @@ import { system } from './system.ts';
 declare global {
   namespace Cloudflare {
     interface Env {
+      TEAM_DISCOVERY_SYSTEM: Fetcher;
       TEAM_MEMBER_ACTOR_REPO: DurableObjectNamespace<AggregateActorVersionRepo>;
       TEAM_BRANCH_ACTOR_REPO: DurableObjectNamespace<AggregateActorVersionRepo>;
       TEST_CLERK_SESSIONS: { alice: string; bob: string; expired: string };
@@ -50,11 +62,314 @@ const instance = makeSystemApi({
 const api = getNativeSystemApi(getInstanceSystemId());
 
 beforeAll(async () => {
-  await Effect.runPromise(api.acceptSystemSpec());
+  if (isWorkerdProject('member-activation-owner')) {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    await Effect.runPromise(
+      readRpcEnvelope(
+        await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
+      ),
+    );
+  } else {
+    await Effect.runPromise(api.acceptSystemSpec());
+  }
   await Effect.runPromise(api.initialize());
 });
 
-it('activates one ordered Member feed before the first Session and resumes after withdrawal', async () => {
+testIn('member-activation-owner')(
+  'recovers Bob’s first discovery after removal and owner restart',
+  async () => {
+    const aggregateId = 'member-first-discovery';
+    const userId = 'user_bob';
+    const aliceId = 'user_alice';
+    const key = { systemId: getInstanceSystemId(), ...owner, aggregateId };
+    const ownerRepo = env.AGGREGATE_VERSION_REPO.getByName(
+      Effect.runSync(aggregateVersionRepoNameUtils.makeName(key)),
+    );
+    const actorRepoName = Effect.runSync(
+      aggregateActorVersionRepoNameUtils.makeName({
+        ...key,
+        identity: { userId },
+      }),
+    );
+    const actor = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(actorRepoName);
+    const history = await Effect.runPromise(getAggregateVersionChain({ key }));
+
+    const subscriber = (
+      memberId: string,
+      acknowledgedAggregateIndex: number,
+    ) => ({
+      actorName: member.name,
+      identityKey: JSON.stringify({ userId: memberId }),
+      acknowledgedAggregateIndex,
+    });
+    const subscribers = () =>
+      history.getRepoTableRows({
+        tableName: 'actorVersionRepoFanoutSubscribers',
+      });
+    expect(
+      await Effect.runPromise(
+        api.executeSystemAggregateCommand(teamV2, {
+          aggregateId,
+          contractName: 'addTeamMember',
+          payload: { userId: aliceId },
+        }),
+      ),
+    ).toMatchObject({ _tag: 'Success' });
+    await expect.poll(subscribers, { timeout: 8000 }).toMatchObject({
+      result: { _tag: 'Success', success: { rows: [subscriber(aliceId, 1)] } },
+    });
+
+    const token = /^__session[^=]*=([^;]+)/u.exec(
+      env.TEST_CLERK_SESSIONS.alice,
+    )?.[1];
+    if (!token) expect.fail('Expected a fixture Clerk session token');
+    using _fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((input, init) =>
+        env.TEAM_DISCOVERY_SYSTEM.fetch(input, init),
+      );
+    const alice = makeActorApi({
+      url: 'https://api.team-chatroom.zerospin.localhost',
+    })
+      .getAggregateApi(teamV2, aggregateId)
+      .actors.member({
+        credentials: { token },
+      });
+
+    // Stop the discovery outbox before its first handoff.
+    let blocked = false;
+    await runInDurableObject(ownerRepo, (_repo, { storage }) => {
+      const list = storage.kv.list.bind(storage.kv);
+      vi.spyOn(storage.kv, 'list').mockImplementation(options => {
+        if (
+          options?.prefix === 'actor-discovery/pending/' &&
+          options.limit === 100
+        ) {
+          blocked = true;
+          throw new Error(
+            'Fixture interrupted discovery delivery after commit',
+          );
+        }
+        return list(options);
+      });
+    });
+
+    try {
+      expect(
+        (
+          await Effect.runPromise(
+            api.executeSystemAggregateCommand(teamV2, {
+              aggregateId,
+              contractName: 'addTeamMember',
+              payload: { userId },
+            }),
+          )
+        )._tag,
+      ).toBe('Success');
+      await expect.poll(() => blocked, { timeout: 8000 }).toBe(true);
+      await expect.poll(subscribers, { timeout: 8000 }).toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: { rows: [subscriber(aliceId, 2)] },
+        },
+      });
+      expect(
+        await Effect.runPromise(
+          api.getRepoRegistrations({
+            repoType: 'AggregateActorVersionRepo',
+          }),
+        ),
+      ).not.toContainEqual(
+        expect.objectContaining({ repoName: actorRepoName }),
+      );
+      expect(
+        await Effect.runPromise(
+          alice.sendMessage({
+            messageId: 'msg_discovery',
+            body: 'Before Bob’s removal',
+            attachments: [],
+          }),
+        ),
+      ).toMatchObject({ _tag: 'Success' });
+      expect(
+        (
+          await Effect.runPromise(
+            api.executeSystemAggregateCommand(teamV2, {
+              aggregateId,
+              contractName: 'removeTeamMember',
+              payload: { userId },
+            }),
+          )
+        )._tag,
+      ).toBe('Success');
+      expect(
+        await runInDurableObject(ownerRepo, (_repo, { storage }) => ({
+          pending: Array.from(
+            storage.kv.list({ prefix: 'actor-discovery/pending/' }),
+            ([key]) => key,
+          ),
+          members: storage.sql
+            .exec('select "userId" from "membership"')
+            .toArray(),
+        })),
+      ).toEqual({
+        pending: [
+          `actor-discovery/pending/0000000000000002/${member.name}/${member.version}/${JSON.stringify({ userId })}`,
+        ],
+        members: [{ userId: aliceId }],
+      });
+    } finally {
+      await evictDurableObject(ownerRepo);
+    }
+
+    await runDurableObjectAlarm(ownerRepo);
+    await expect.poll(subscribers, { timeout: 8000 }).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          rows: [subscriber(aliceId, 4), subscriber(userId, 4)],
+        },
+      },
+    });
+    expect(
+      await actor.getRepoTableRows({ tableName: 'materializationHead' }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: { rows: [{ aggregateIndex: 4, selectionDenied: true }] },
+      },
+    });
+    expect(
+      await actor.getRepoTableRows({ tableName: 'memberActivity' }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          rows: [
+            { position: 2, commandName: 'addTeamMember' },
+            { position: 3, commandName: 'sendMessage' },
+          ],
+        },
+      },
+    });
+    expect(
+      await actor.getRepoTableRows({ tableName: 'commandSchedules' }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          rows: [{ key: `digest/member/${userId}`, sourceIndex: 3 }],
+        },
+      },
+    });
+  },
+  20000,
+);
+
+const it = testIn('member-activation');
+it('advances the invitee feed while email verification remains on requests', async () => {
+  using _fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const aggregateId = 'invitee-request-authorization';
+  const invitee = teamV2.actors.invitee;
+  const address = {
+    aggregateName: teamV2.name,
+    aggregateVersion: teamV2.version,
+    actorName: invitee.name,
+    actorVersion: invitee.version,
+  };
+  const team = instance.getAggregateApi(teamV2, aggregateId);
+  expect(
+    (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
+      ._tag,
+  ).toBe('Success');
+  expect(
+    (
+      await Effect.runPromise(
+        team.setTeamAdmin({ userId: 'user_alice', admin: true }),
+      )
+    )._tag,
+  ).toBe('Success');
+
+  const [alice, bob] = [
+    env.TEST_CLERK_SESSIONS.alice,
+    env.TEST_CLERK_SESSIONS.bob,
+  ].map(cookie => /^__session[^=]*=([^;]+)/u.exec(cookie)?.[1]);
+  assert(alice && bob, 'Expected fixture Clerk sessions');
+  const access = await new AggregateApi({
+    systemName: system.name,
+    ...address,
+  }).authenticate({ aggregateId, credentials: { token: bob } });
+  const sessionName = 'invitee';
+  const session = await access.openSession({
+    sessionName,
+    aggregateSessionLock: makeAggregateSessionLock({
+      ...address,
+      sessionName,
+      identity: invitee.authentication.identity,
+      claimsSchema: invitee.claimsSchema,
+      models: invitee.exposedModels,
+      modelNames: [],
+      contracts: invitee.contracts,
+    }),
+  });
+  const { result: issued } = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  assert(issued._tag === 'Success', 'Invitee socket ticket');
+  const response = await SELF.fetch(
+    'https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=' +
+      encodeURIComponent(issued.success.ticket),
+    { headers: { Upgrade: 'websocket' } },
+  );
+  const socket = response.webSocket;
+  assert(socket, 'Invitee socket upgrade');
+  socket.accept();
+  try {
+    const chain = await Effect.runPromise(
+      getAggregateVersionChain({
+        key: { ...address, aggregateId, systemId: getInstanceSystemId() },
+      }),
+    );
+    const cursor = async () => {
+      const { rows } = await Effect.runPromise(
+        readRpcEnvelope(
+          await chain.getRepoTableRows({
+            tableName: 'actorVersionRepoFanoutSubscribers',
+          }),
+        ),
+      );
+      return rows.find(row => row.actorName === invitee.name)
+        ?.acknowledgedAggregateIndex;
+    };
+    await expect.poll(cursor, { timeout: 8000 }).toBe(2);
+    const admin = makeActorApi({
+      url: 'https://api.team-chatroom.zerospin.localhost',
+    })
+      .getAggregateApi(teamV2, aggregateId)
+      .actors.admin({ credentials: { token: alice } });
+    expect(
+      (
+        await Effect.runPromise(
+          admin.inviteMember({
+            invitationId: 'inv_request_authorization',
+            targetEmail: 'bob@example.org',
+            targetUserId: null,
+            role: 'member',
+          }),
+        )
+      )._tag,
+    ).toBe('Success');
+    // An email offer would require Clerk in the request policy. The Actor
+    // feed can acknowledge it using the local owner position alone.
+    await expect.poll(cursor, { timeout: 8000 }).toBe(3);
+  } finally {
+    socket.close();
+  }
+}, 20_000);
+it('keeps one pre-login feed through revocation and rejoin', async () => {
   using _fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation((input, init) => SELF.fetch(input, init));
@@ -68,10 +383,6 @@ it('activates one ordered Member feed before the first Session and resumes after
     }),
   );
   const actor = env.TEAM_MEMBER_ACTOR_REPO.getByName(actorName);
-  expect((await actor.setMembershipDemand(true, -1)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'actor-membership-demand-invalid' },
-  });
   const registrations = await Effect.runPromise(
     api.getRepoRegistrations({
       repoType: 'AggregateActorVersionRepo',
@@ -152,7 +463,10 @@ it('activates one ordered Member feed before the first Session and resumes after
         { timeout: 8000 },
       )
       .toMatchObject({
-        result: { _tag: 'Success', success: { rows: [subscriber(userId, 2)] } },
+        result: {
+          _tag: 'Success',
+          success: { rows: [subscriber(userId, 2)] },
+        },
       });
   }
   expect(
@@ -278,7 +592,10 @@ it('activates one ordered Member feed before the first Session and resumes after
         8000,
       );
       assert(page.checkpoint && page.view, 'Final Member page');
-      expect(page.checkpoint).toEqual({ aggregateIndex, dispositionChainHash });
+      expect(page.checkpoint).toEqual({
+        aggregateIndex,
+        dispositionChainHash,
+      });
       socket.send(
         JSON.stringify({
           type: 'follow',
@@ -373,7 +690,12 @@ it('activates one ordered Member feed before the first Session and resumes after
 
   await expect
     .poll(subscribers, { timeout: 8000 })
-    .toEqual([subscriber('user_alice', 5)]);
+    .toEqual(
+      expect.arrayContaining([
+        subscriber(userId, 5),
+        subscriber('user_alice', 5),
+      ]),
+    );
   const retained = await materializationHead();
   expect(retained).toMatchObject([{ aggregateIndex: 5 }]);
   expect(await readRows(actor, 'resourceChangeIndex')).toContainEqual(
@@ -386,8 +708,13 @@ it('activates one ordered Member feed before the first Session and resumes after
   ).toBe('Success');
   await expect
     .poll(subscribers, { timeout: 8000 })
-    .toEqual([subscriber('user_alice', 6)]);
-  expect(await materializationHead()).toEqual(retained);
+    .toEqual(
+      expect.arrayContaining([
+        subscriber(userId, 6),
+        subscriber('user_alice', 6),
+      ]),
+    );
+  expect(await materializationHead()).toMatchObject([{ aggregateIndex: 6 }]);
 
   expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
     'Success',
@@ -534,7 +861,7 @@ it('activates one ordered Member feed before the first Session and resumes after
     ]),
   );
 
-  // Demand after a snapshot starts replay at genesis without rewinding the view.
+  // A socket enrolls the previously materialized Actor without rewinding its view.
   using branchSocket = await openSocket('node_member_branch', branchSession);
   await expect
     .poll(() => branchActor.getInitializationStatus(), { timeout: 8000 })
@@ -646,7 +973,11 @@ it('activates one ordered Member feed before the first Session and resumes after
   );
   const ownerOffer = readTimer(ownerTimer.success.rows[0]);
   const memberOffer = readTimer((await memberTimers())[0]);
-  expect(ownerOffer).toMatchObject({ key: 'digest/team', sourceIndex, dueAt });
+  expect(ownerOffer).toMatchObject({
+    key: 'digest/team',
+    sourceIndex,
+    dueAt,
+  });
   expect(memberOffer).toMatchObject({
     key: 'digest/member/user_bob',
     sourceIndex,
@@ -732,7 +1063,9 @@ it('activates one ordered Member feed before the first Session and resumes after
     .poll(
       async () => {
         const result = (
-          await history.getEvaluatedCommandPage({ afterIndex: sourceIndex + 1 })
+          await history.getEvaluatedCommandPage({
+            afterIndex: sourceIndex + 1,
+          })
         ).result;
         return result._tag === 'Success' ? result.success.rows : [];
       },

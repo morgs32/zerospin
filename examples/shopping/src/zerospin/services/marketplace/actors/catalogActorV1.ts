@@ -10,7 +10,6 @@ export const catalogActorV1 = server.makeActor({
   version: 1,
   db,
   exposedModels: db.models,
-  session: {},
   authentication: shoppingLogin,
   contracts: {},
   selections: { product: db.findMany(productV1) },

@@ -3877,7 +3877,6 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
     version: 1,
     db: queries,
     exposedModels: { largeNote: note },
-    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('viewer'),

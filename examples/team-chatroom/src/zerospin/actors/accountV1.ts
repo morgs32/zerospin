@@ -25,7 +25,6 @@ export const accountV1 = server.makeActor({
   authentication,
   db,
   exposedModels: db.models,
-  session: {},
   contracts: {
     refreshInvitations: refreshInvitationsV1,
   },

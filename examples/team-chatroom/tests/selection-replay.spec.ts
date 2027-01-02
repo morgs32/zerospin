@@ -575,7 +575,10 @@ describe('Invitation selection during replay', () => {
             .from(aggregateVersionRepoDbConfig.schema.materializationHead)
             .all(),
         ).toEqual([]);
-        expect(db.select().from(selections).all()).toMatchObject([{ tip: 0 }]);
+        expect(db.select().from(selections).all()).toMatchObject([
+          { serviceName: binding.serviceName, tip: 0 },
+          { serviceName: search.serviceName, tip: 0 },
+        ]);
         expect(db.select().from(pendingChanges).all()).toEqual([]);
         db.run(sql`DROP TRIGGER abort_replay`);
 
@@ -583,7 +586,9 @@ describe('Invitation selection during replay', () => {
         assert.isDefined(first);
         expect(first.outcome).toEqual(accept.row.outcome);
         const original = db.select().from(pendingChanges).all();
-        expect(original).toHaveLength(1);
+        expect(original).toHaveLength(2);
+        expect(original[0]?.selectionId).not.toBe(original[1]?.selectionId);
+        expect(original[0]?.changes).toEqual(original[1]?.changes);
         expect(
           yield* selectionDbConfig.tables.pendingChanges.decodeRow(
             original[0]!,
@@ -618,13 +623,15 @@ describe('Invitation selection during replay', () => {
         const pending = db
           .select()
           .from(pendingChanges)
-          .orderBy(pendingChanges.sourceIndex)
+          .orderBy(pendingChanges.sourceIndex, pendingChanges.selectionId)
           .all();
-        expect(pending).toHaveLength(2);
-        expect(pending[0]).toEqual(original[0]);
+        expect(pending).toHaveLength(4);
+        expect(pending.slice(0, 2)).toEqual(original);
+        expect(pending[2]?.selectionId).not.toBe(pending[3]?.selectionId);
+        expect(pending[2]?.changes).toEqual(pending[3]?.changes);
         // Removing only the membership brings the unchanged invitation back.
         expect(
-          yield* selectionDbConfig.tables.pendingChanges.decodeRow(pending[1]!),
+          yield* selectionDbConfig.tables.pendingChanges.decodeRow(pending[2]!),
         ).toMatchObject({
           sourceIndex: 2,
           previousSourceIndex: 1,
@@ -671,9 +678,11 @@ describe('Invitation selection during replay', () => {
           db
             .select()
             .from(pendingChanges)
-            .orderBy(pendingChanges.sourceIndex)
+            .orderBy(pendingChanges.sourceIndex, pendingChanges.selectionId)
             .all(),
-        ).toEqual(pending);
+        ).toEqual(
+          pending.filter(row => row.selectionId === original[1]!.selectionId),
+        );
 
         const restored = yield* openTeam;
         yield* enrollFixtureSelection(restored, binding, dualPublisherTeamV3);

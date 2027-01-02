@@ -23,8 +23,20 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+/** Actor activity needs the local state at every position. Request policies
+ * can call providers, so request-only Actors authorize at protected reads
+ * and delivery under the current provider state. */
+export function requiresActorPositionReplay(
+  actor: IActorAuthorizationOwner['actor'] | undefined,
+): boolean {
+  return Boolean(
+    actor?.onEvaluatedCommand ||
+    (actor?.capturedIdentities && !actor.aggregateApis),
+  );
+}
+
 /** A failed read stays attached to the surrounding projection transaction. */
-export function runEvaluatedCommandHook(
+export function evaluateActorAtPosition(
   props: IActorAuthorizationOwner & {
     tx: ITx;
     command: IEvaluatedAggregateCommand | IEvaluatedServiceCommand;
@@ -36,20 +48,21 @@ export function runEvaluatedCommandHook(
     retireCommandSchedule(tx, command.schedule);
   }
   const hook = actor.onEvaluatedCommand;
-  if (!hook) {
-    return Effect.succeed({ _tag: 'Authorized' as const, changed: false });
+  if (!requiresActorPositionReplay(actor)) {
+    return Effect.void;
   }
   const program = Effect.gen(function* () {
-    const shape =
-      actor.ownerWide?.identityShape ?? actor.authentication?.identity;
+    const shape = actor.authentication?.identity;
     if (!shape) return yield* makeZerospinError('actor-capability-mismatch');
     const identity = yield* Schema.decodeUnknownEffect(
       makeShapeCodecs(shape).portableCompleteCodec,
     )(portableIdentity, { onExcessProperty: 'error' }).pipe(Effect.orDie);
-    const result = actor.ownerWide
-      ? { _tag: 'Authorized' as const, access: {} }
-      : yield* authorizeActorAtEvaluation({ ...props, db: tx, identity });
-    if (result._tag === 'ActorAccessDenied') return result;
+    const result = yield* authorizeActorAtEvaluation({
+      ...props,
+      db: tx,
+      identity,
+    });
+    if (result._tag === 'ActorAccessDenied' || !hook) return result;
 
     const { models: _ownerModels, ...sources } = resolveModels(release);
     const recorded: IContractOutput[] = [];
@@ -89,7 +102,7 @@ export function runEvaluatedCommandHook(
         appliedAt: command.outcome.finalizedAt,
       });
     }
-    return { _tag: 'Authorized' as const, changed: recorded.length > 0 };
+    return result;
   });
   return withCommandEvaluationClock(program, command.outcome.finalizedAt);
 }

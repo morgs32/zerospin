@@ -72,29 +72,27 @@ export const moderatorV1 = makeActor({
 
   db,
   exposedModels: models,
-  session: {
-    initialize: {
-      command: sendMessageV2,
-      payload: ({ aggregateId, identity }) =>
-        Effect.sync(() => {
-          if (
-            ![
-              'renewal',
-              'failed-open',
-              'opening',
-              'opening-conflict',
-              'direct',
-            ].includes(aggregateId)
-          )
-            return;
-          return {
-            messageId: 'msg_welcome',
-            senderUserId: identity.userId,
-            body: 'Welcome!',
-            attachments: [],
-          };
-        }),
-    },
+  initialize: {
+    command: sendMessageV2,
+    payload: ({ aggregateId, identity }) =>
+      Effect.sync(() => {
+        if (
+          ![
+            'renewal',
+            'failed-open',
+            'opening',
+            'opening-conflict',
+            'direct',
+          ].includes(aggregateId)
+        )
+          return;
+        return {
+          messageId: 'msg_welcome',
+          senderUserId: identity.userId,
+          body: 'Welcome!',
+          attachments: [],
+        };
+      }),
   },
   selections: {
     membership: db.findMany(membershipV1),

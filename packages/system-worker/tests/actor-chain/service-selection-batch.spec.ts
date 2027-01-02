@@ -40,7 +40,6 @@ const viewer = makeActor({
   definition: defineServiceActor({ name: 'viewer' }),
   version: 1,
   db: queries,
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Literal('member'),

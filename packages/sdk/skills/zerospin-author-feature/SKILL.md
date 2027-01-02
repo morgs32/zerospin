@@ -93,10 +93,9 @@ pending work or continuation history in application models.
    support independently. New commands use the exact contract version registered
    on their addressed release; replay may adapt historical payloads. An Actor grants
    active commands in `contracts`. Its Session selects a subset compatible
-   with the Actor’s `exposedModels`. Enable the Session with `session: {}`
-   or supply `session.initialize` for fresh-open
-   provisioning through an exact owner release `contracts` grant and check
-   `outcome._tag` for a failure before completing open.
+   with the Actor’s `exposedModels`. Supply an optional `initialize` for fresh-open
+   provisioning. The initializer declares the exact command version and supplies
+   the payload. Zerospin waits for the successful evaluation before completing open.
    Assemble owners with `makeAggregate` or `makeService`, then register them in
    `makeSystem`. Preserve the deployed `systemId`. Keep authentication, Actor
    guards, providers and external continuations on the backend. A shared

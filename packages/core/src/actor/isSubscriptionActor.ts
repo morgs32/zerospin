@@ -2,7 +2,7 @@ type IActor = {
   name: string;
   exposedModels?: object;
   authentication?: unknown;
-  session?: unknown;
+  initialize?: unknown;
   authorize?: unknown;
   accessSchema?: unknown;
   aggregateApis?: unknown;
@@ -13,8 +13,8 @@ type IActor = {
   subscribable?: true;
 };
 
-/** A background selection has only the verified Aggregate ID. It cannot
- * supply an end user's identity or stand in for a Session authorization. */
+/** A background selection uses the verified subscribing owner's identity
+ * to grant read access to its exposed models. */
 export function isBackgroundActor<ACTOR extends IActor>(
   actor: ACTOR | undefined,
 ): actor is ACTOR & {
@@ -25,7 +25,7 @@ export function isBackgroundActor<ACTOR extends IActor>(
     actor.exposedModels !== undefined &&
     Object.keys(actor.exposedModels).length > 0 &&
     !actor.authentication &&
-    !actor.session &&
+    !actor.initialize &&
     !actor.authorize &&
     actor.accessSchema === undefined &&
     !actor.aggregateApis &&

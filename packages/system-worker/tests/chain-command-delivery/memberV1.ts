@@ -18,7 +18,6 @@ export const member = makeActor({
   authentication: viewerV1.authentication,
   selections: {},
   exposedModels: {},
-  session: {},
   contracts: { update },
   aggregateApis: { directory },
   accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),

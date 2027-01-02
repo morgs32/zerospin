@@ -76,8 +76,9 @@ Actor in `makeActor` or `upgradeActor`. Later Actor versions inherit the opt-in.
 Declare `exposedModels` and `selections` without a Session, authentication,
 authorization, guards or grants. Aggregate publishers must expose the exact
 source model objects. Service publishers can use `makeLimitedModel` to expose
-fewer fields. The framework binds the subscribing Aggregate ID for Service
-selections.
+fewer fields. An Aggregate publisher can bind the verified subscriber's
+`serviceName`. A Service publisher can bind the verified subscriber's
+`aggregateName` and `aggregateId`.
 
 Key each subscription by the publishing Actor’s exact name and pin the source
 definition, release version and registered Actor. A consuming Service can use

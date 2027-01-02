@@ -190,6 +190,9 @@ testV1(
     });
     // The Archive is still unavailable. Recover the committed evaluation from
     // the cold VersionRepo before retrying publication.
+    await runInDurableObject(repo, (_, { storage }) =>
+      storage.setAlarm(Date.now() + 60_000),
+    );
     await evictDurableObject(repo);
     const startup = vi.spyOn(ServiceVersionRepo.prototype, 'onRepoStartup');
     expect((await source.executeCommand(position)).result).toEqual(original);

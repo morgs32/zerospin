@@ -15,7 +15,6 @@ export const viewerV1 = makeActor({
   db,
   authentication: viewer.authentication,
   exposedModels: {},
-  session: {},
   selections: { replayProbe: db.findMany(replayProbeV1) },
   contracts: { afterRefusal: afterRefusalV1 },
 });

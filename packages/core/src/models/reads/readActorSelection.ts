@@ -50,7 +50,11 @@ export const readEnrolledSelection = Effect.fn('readEnrolledSelection')(
     release: IAnyAggregateRelease | IAnyServiceRelease;
     selection: Pick<
       ISelectionBinding,
-      'actorName' | 'actorVersion' | 'aggregateId'
+      | 'actorName'
+      | 'actorVersion'
+      | 'aggregateName'
+      | 'aggregateId'
+      | 'serviceName'
     >;
   }) {
     const { db, release, selection } = props;
@@ -62,12 +66,20 @@ export const readEnrolledSelection = Effect.fn('readEnrolledSelection')(
       return yield* makeZerospinError('selection-binding-mismatch');
     }
     const { exposedModels } = actor;
+    const identity: Readonly<Record<string, string>> = Schema.is(
+      AggregateReleaseSchema,
+    )(release)
+      ? { serviceName: selection.serviceName }
+      : {
+          aggregateName: selection.aggregateName,
+          aggregateId: selection.aggregateId,
+        };
     return yield* readSelectedResources({
       db,
       models: visibleModels(release),
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
-      identity: { aggregateId: selection.aggregateId },
+      identity,
     });
   },
 );

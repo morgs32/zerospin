@@ -19,7 +19,6 @@ export const serviceReadinessViewerV1 = makeActor({
   version: 1,
   db,
   exposedModels: models,
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({

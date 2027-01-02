@@ -54,7 +54,9 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
-  reconcileScheduleWake(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  activateScheduling(
+    actorKeys: readonly IServiceActorVersionKey[],
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   inspectPendingInvocations(): Promise<
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;

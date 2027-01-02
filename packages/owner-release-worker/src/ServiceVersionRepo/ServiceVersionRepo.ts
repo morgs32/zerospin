@@ -27,7 +27,10 @@ import {
   ServiceExternalContinuationSchema,
   ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
-import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
+import {
+  getCurrentAcceptedSystemSpec,
+  getSystemSpec,
+} from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
 import {
   prepareRepoStartup,
   readCommittedStorage,
@@ -66,7 +69,7 @@ import {
   getLocalServiceVersionChain,
   getServiceVersionChain,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
-import { registerCommandScheduleWake } from '@zerospin/system-worker/projection/registerCommandScheduleWake';
+import { registerScheduleAlarm } from '@zerospin/system-worker/projection/registerScheduleAlarm';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import { resourcePageRequest } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
@@ -78,6 +81,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { ServiceActorVersionKeySchema } from '@zerospin/system-worker/ServiceActorVersionRepo/serviceActorVersionRepoName';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
@@ -101,8 +105,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makeMembershipActivation } from '../makeMembershipActivation.js';
-import { makeOwnerWideActivation } from '../makeOwnerWideActivation.js';
+import { makeActorDiscovery } from '../makeActorDiscovery.js';
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 import { runSessionRead } from '../runSessionRead.js';
@@ -174,78 +177,123 @@ export class ServiceVersionRepo
 
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
-  readonly #scheduleWake = registerCommandScheduleWake({
-    db: () => this.db,
-    key: this.key,
-    hook: 'owner',
-    wake: makeWakeRegistry(this.repoAlarms),
-    caughtUp: Effect.gen({ self: this }, function* () {
-      const { systemId, serviceName } = this.key;
-      const chain = yield* getServiceChain({ key: { systemId, serviceName } });
-      const { lastIndex } = yield* Effect.promise(() =>
-        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      return readServiceMaterializationHead(this.db).serviceIndex >= lastIndex;
-    }),
-    recover: occurrence =>
-      Effect.gen({ self: this }, function* () {
+  readonly #scheduling = this.#registerScheduling();
+
+  #registerScheduling() {
+    return registerScheduleAlarm({
+      db: () => this.db,
+      designated: getCurrentAcceptedSystemSpec().pipe(
+        Effect.map(
+          spec =>
+            spec.services[this.key.serviceName]?.scheduleDispatcher ===
+            this.key.serviceVersion,
+        ),
+      ),
+      hook: 'owner',
+      wake: makeWakeRegistry(this.repoAlarms),
+      caughtUp: Effect.gen({ self: this }, function* () {
         const { systemId, serviceName } = this.key;
         const chain = yield* getServiceChain({
           key: { systemId, serviceName },
         });
-        const admission = yield* Effect.promise(() =>
-          chain.readScheduledCommandAdmission(occurrence),
+        const { lastIndex } = yield* Effect.promise(() =>
+          chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
-        return admission !== null;
+        return (
+          readServiceMaterializationHead(this.db).serviceIndex >= lastIndex
+        );
       }),
-    admit: offer =>
-      Effect.gen({ self: this }, function* () {
-        const { systemId, serviceName, serviceVersion } = this.key;
-        const chain = yield* getServiceChain({
-          key: { systemId, serviceName },
-        });
-        return yield* Effect.promise(() =>
-          chain.admitScheduledServiceCommand({
-            ...offer,
-            serviceName,
-            serviceVersion,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-      }),
-  });
+      recover: occurrence =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, serviceName } = this.key;
+          const chain = yield* getServiceChain({
+            key: { systemId, serviceName },
+          });
+          const admission = yield* Effect.promise(() =>
+            chain.readScheduledCommandAdmission(occurrence),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          return admission !== null;
+        }),
+      admit: offer =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, serviceName, serviceVersion } = this.key;
+          const chain = yield* getServiceChain({
+            key: { systemId, serviceName },
+          });
+          return yield* Effect.promise(() =>
+            chain.admitScheduledServiceCommand({
+              ...offer,
+              serviceName,
+              serviceVersion,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
+  }
 
-  async reconcileScheduleWake(): Promise<
-    IRpcEnvelope<void, IZerospinErrorJson>
-  > {
-    await this.activate();
+  /** Reconcile local alarms for one page of the physical Actor inventory. */
+  async activateScheduling(
+    input: unknown,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          const actorKeys = yield* Schema.decodeUnknownEffect(
+            Schema.Array(Schema.toType(ServiceActorVersionKeySchema)),
+          )(input, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'actor-capability-mismatch',
+              prefix: 'Invalid Service Actor inventory page',
+            }),
+          );
+          for (const key of actorKeys) {
+            if (
+              key.systemId !== this.key.systemId ||
+              key.serviceName !== this.key.serviceName ||
+              key.serviceVersion !== this.key.serviceVersion
+            ) {
+              return yield* makeZerospinError('actor-capability-mismatch');
+            }
+          }
+          yield* Effect.promise(this.activate);
+          yield* this.#scheduling.reconcile;
+          const { actors } = this.#getRelease();
+          yield* Effect.forEach(
+            actorKeys,
+            key =>
+              Effect.gen(function* () {
+                const actor = Object.hasOwn(actors, key.actorName)
+                  ? actors[key.actorName]
+                  : undefined;
+                if (
+                  !actor ||
+                  actor.version !== key.actorVersion ||
+                  !Object.keys(actor.scheduledContracts ?? {}).length
+                ) {
+                  return;
+                }
+                const repo = yield* getLocalServiceActorVersionRepo({ key });
+                yield* Effect.promise(() => repo.wakeActorSchedules()).pipe(
+                  Effect.flatMap(readRpcEnvelope),
+                );
+              }),
+            { concurrency: 8, discard: true },
+          );
+        }),
+      ),
     );
   }
 
-  readonly #membershipActivation = makeMembershipActivation({
+  readonly #actorDiscovery = makeActorDiscovery({
     db: this.db,
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
     release: () => this.#getRelease(),
     head: () => readServiceMaterializationHead(this.db).serviceIndex,
-    setDemand: ({ member, wanted, through }) =>
-      getLocalServiceActorVersionRepo({ key: { ...this.key, ...member } }).pipe(
-        Effect.flatMap(repo =>
-          Effect.promise(() => repo.setMembershipDemand(wanted, through)),
-        ),
-        Effect.flatMap(readRpcEnvelope),
-      ),
-  });
-
-  readonly #armOwnerWideActivation = makeOwnerWideActivation({
-    storage: this.ctx.storage,
-    recovery: this.recoveryRegistry,
-    actors: () => this.#getRelease().actors,
-    start: actor =>
+    ensure: actor =>
       getLocalServiceActorVersionRepo({ key: { ...this.key, ...actor } }).pipe(
         Effect.flatMap(repo =>
-          Effect.promise(() => repo.startOwnerWideActivation()),
+          Effect.promise(() => repo.ensureDiscoveredActor()),
         ),
         Effect.flatMap(readRpcEnvelope),
       ),
@@ -332,8 +380,7 @@ export class ServiceVersionRepo
   override onRepoStartup() {
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
-      Effect.andThen(this.#armOwnerWideActivation),
-      Effect.andThen(this.#membershipActivation.arm),
+      Effect.andThen(this.#actorDiscovery.captureInitial),
     );
   }
   readonly #serviceVersionChainOutbox: IWorkerOutboxQueue<
@@ -429,8 +476,8 @@ export class ServiceVersionRepo
           builds: this.builds,
           key: this.key,
           execution: this.#execution,
-          captureMemberships: this.#membershipActivation.capture,
-          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          captureActorDiscoveries: this.#actorDiscovery.capture,
+          commitWithRecovery: this.#scheduling.commitProjection,
           replayThrough: index =>
             this.replayCommandsFanoutSubscriber(this.key).catchup(index),
         }).pipe(
@@ -498,8 +545,8 @@ export class ServiceVersionRepo
               db: this.db,
               key: this.key,
               execution: this.#execution,
-              captureMemberships: this.#membershipActivation.capture,
-              commitWithRecovery: this.repoAlarms.commitWithRecovery,
+              captureActorDiscoveries: this.#actorDiscovery.capture,
+              commitWithRecovery: this.#scheduling.commitProjection,
               rows,
             }).pipe(
               Effect.provideService(ServiceChains, {
@@ -737,7 +784,7 @@ export class ServiceVersionRepo
         getSystemSpec,
         getRelease: () => this.#getRelease(),
         readSourceIndex: tx => readServiceMaterializationHead(tx).serviceIndex,
-        commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        commitWithRecovery: this.#scheduling.commitProjection,
       }).pipe(makeWorkerRpcEnvelope),
     );
   }

@@ -20,7 +20,6 @@ export const holderV1 = makeActor({
   version: 1,
   db: accountQueries,
   exposedModels: { agentReservation: agentReservationV1 },
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),

@@ -22,7 +22,6 @@ export const shopperActorV1 = server.makeActor({
   version: 1,
   db,
   exposedModels: db.models,
-  session: {},
   authentication: shoppingLogin,
   contracts: { retryCheckout, retryPayment },
   selections: {

@@ -5,6 +5,6 @@ import { memberV2 } from '../../src/zerospin/actors/memberV2.ts';
 
 export const memberV3 = upgradeActor({
   from: memberV2,
-  session: null,
+  exposedModels: null,
   contracts: { sendMessage: null },
 });

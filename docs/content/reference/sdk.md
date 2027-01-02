@@ -62,7 +62,7 @@ Declare ordinary trusted `SystemApi` commands in the owner release’s `contract
 
 On authenticated Actors, declare `authentication.identity`, `credentialsSchema` and `authenticate`. Authentication returns `{ identity, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. Both Session factories derive the client schema from that shape and reject a caller-supplied `claimsSchema`. A protected payload field takes its value from the one identity field with the same reference.
 
-Omit `session` and `exposedModels` for direct-only grants. For a Session declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
+Declare `exposedModels` on the authenticated Actor for a Session. A direct-only Actor can omit it. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
 
 Both families use [`authorize`](/handbook/actors-and-authorization#check-ongoing-actor-access)
 with read-only `db`, verified `identity` and `aggregateApis`.
@@ -77,7 +77,7 @@ releases in `aggregateApis` beside the policy to infer their read methods, input
 and results. `upgradeActor` inherits the access schema, policy and pins together. When
 replacing the policy, declare the pins it needs.
 
-`upgradeActor` keeps omitted `authorize`, `session.initialize` and guard
+`upgradeActor` keeps omitted `authorize`, `initialize` and guard
 callbacks when the upgraded identity and access schema still supply their inputs.
 For example, keeping the same `modelId` prefix preserves the identity field.
 If you change the prefix or remove a required identity field, replace the affected
@@ -117,11 +117,11 @@ for a Member digest and the rules for dispatcher changes.
 
 A subscription gives one release read-only access to every model exposed by a [background Actor](/handbook/actors-and-authorization#publish-to-other-releases) in the same System. Set `subscribable: true` on the publishing Actor in `server.makeActor` for either direction. You can also opt in with `server.upgradeActor`. Later Actor versions inherit the opt-in.
 
-Choose a name other than `system`. Declare at least one `exposedModels` entry and a whole-row `db.findMany` selection for each exposed model. Omit `authentication`, `authorize`, `accessSchema`, `aggregateApis`, `session`, guards and active or deprecated command grants.
+Choose a name other than `system`. Declare at least one `exposedModels` entry and a whole-row `db.findMany` selection for each exposed model. Omit `authentication`, `authorize`, `accessSchema`, `aggregateApis`, `initialize`, guards and active or deprecated command grants.
 
 For either publisher family, use the owned model in `db` and in the selection query. Use that model in `exposedModels` to publish every field, or use `makeLimitedModel` with its definition, version and the original descriptors for the fields to share. The publisher applies that schema before sending subscription updates. Use the exact exposed declaration for read-only models in consuming Actors, contracts, queries and Sessions.
 
-**Aggregate to Service.** The Actor selects rows independently in each Aggregate instance. The subscribing Service receives each row’s original ID and its source Aggregate ID.
+**Aggregate to Service.** The Actor selects rows independently in each publishing Aggregate instance and can bind `sql.placeholder('serviceName')` to the verified subscribing Service. The subscribing Service receives each row’s original ID and its source Aggregate ID.
 
 In [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection), Team release 2 registers `invitationPublisherV1` as `actors.invitationPublisher`. Users release 1 subscribes to every instance of that Team release through `server.makeService`.
 
@@ -131,7 +131,7 @@ subscriptions: {
 },
 ```
 
-**Service to Aggregate.** A Service publisher can use `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
+**Service to Aggregate.** A Service publisher can use `sql.placeholder('aggregateName')` and `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
 
 ```ts
 subscriptions: {

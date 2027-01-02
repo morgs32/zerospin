@@ -13,7 +13,6 @@ export const auditorV1 = makeActor({
   version: 1,
   db: reservationQueries,
   exposedModels: { reservation },
-  session: {},
   authentication: operator.authentication,
   contracts: {},
   selections: {

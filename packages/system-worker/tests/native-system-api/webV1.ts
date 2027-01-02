@@ -18,7 +18,6 @@ export const webV1 = makeActor({
   version: 1,
   db: queries,
   exposedModels: { mailbox: mailboxModelV1 },
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),

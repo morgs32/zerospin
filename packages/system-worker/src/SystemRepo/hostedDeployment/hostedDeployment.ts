@@ -121,6 +121,43 @@ export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }
 
+/** Scheduler activation keeps the installed attempt recoverable through its serving receipt. */
+export function readScheduledHostedAttempt(kv: IKv) {
+  const { activatingAttemptId, specHash } = readHostedServing(kv);
+  if (activatingAttemptId === undefined) return undefined;
+  const pending = kv.get<IBegin>(
+    pendingHostedAttemptPrefix + activatingAttemptId,
+  );
+  if (!pending || pending.spec.hash !== specHash) {
+    throw new Error('hosted-deployment-conflict');
+  }
+  const { aggregates, services } = pending.spec;
+  if (
+    Object.values(aggregates).some(
+      owner => owner.scheduleDispatcher !== undefined,
+    ) ||
+    Object.values(services).some(
+      owner => owner.scheduleDispatcher !== undefined,
+    )
+  ) {
+    return pending;
+  }
+  return undefined;
+}
+
+/** Reconstruct the final commit from the installed scheduled catalog and pins. */
+export function readHostedActivation(kv: IKv) {
+  const pending = readScheduledHostedAttempt(kv);
+  if (!pending) return undefined;
+  const { attemptId, acceptanceOrder, spec } = pending;
+  return {
+    action: 'commit',
+    attemptId,
+    acceptanceOrder,
+    pins: readHostedPins(kv, spec.hash),
+  } satisfies ICommand;
+}
+
 // Retain a refused owner's startup checkpoints for the next catalog, without
 // waking every second to replay the same terminal failure.
 export function recoverableOwnerInitialization(kv: IKv) {
@@ -235,6 +272,7 @@ export function decodeHostedDeployment(input: unknown): ICommand {
 /** Open the verified catalog for installation before publishing a successful deployment result. */
 export async function hostedDeployment(props: {
   command: ICommand;
+  resumeOnly?: true;
   db: IDb<typeof systemRepoDbConfig>;
   kv: IKv;
   systemId: string;
@@ -313,6 +351,9 @@ export async function hostedDeployment(props: {
   }
   if (command.action === 'receipt') return { status: 'pending' } as const;
   const resuming = serving.activatingAttemptId === attemptId;
+  if (props.resumeOnly && !resuming) {
+    return { status: 'pending' } as const;
+  }
   if (command.action === 'fail') {
     // Once the catalog is registered, only readiness can decide the attempt.
     if (resuming) return { status: 'pending' } as const;

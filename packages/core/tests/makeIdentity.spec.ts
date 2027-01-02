@@ -88,7 +88,6 @@ describe('makeIdentity', () => {
     },
     db: messageDb,
     exposedModels: messageModels,
-    session: {},
     selections: messageSelections,
     contracts: { send },
   });
@@ -206,15 +205,15 @@ describe('makeIdentity', () => {
     contracts: { send },
     authorize: policy,
     exposedModels: {},
-    session: { initialize: { command: send, payload: policy } },
+    initialize: { command: send, payload: policy },
     guards: { send: policy },
   });
 
   it('inherits authorization, initialization and guards with a model ID identity', () => {
     const next = upgradeActor({ from: protectedMember });
     expect(next.authorize).toBe(policy);
-    expect(next.session.initialize?.command).toBe(send);
-    expect(next.session.initialize?.payload).toBe(policy);
+    expect(next.initialize?.command).toBe(send);
+    expect(next.initialize?.payload).toBe(policy);
     expect(next.guards.send).toBe(policy);
     const accepts = Schema.is(next.claimsSchema.fields.identity);
     expect(accepts({ chatUserId: 'alice', userId: 'usr_alice' })).toBe(true);
@@ -241,23 +240,23 @@ describe('makeIdentity', () => {
     down: { identity: unknownUserId },
   };
   const authorize = () => Effect.void;
-  const session = { initialize: { command: send, payload: () => Effect.void } };
+  const initialize = { command: send, payload: () => Effect.void };
   const guards = { send: () => Effect.void };
   it.each([
     {
       inherited: 'authorize',
       // @ts-expect-error The original authorizer expects usr_ IDs.
-      upgrade: () => upgradeActor({ ...changedLogin, session, guards }),
+      upgrade: () => upgradeActor({ ...changedLogin, initialize, guards }),
     },
     {
-      inherited: 'session.initialize',
+      inherited: 'initialize',
       // @ts-expect-error The original initializer expects usr_ IDs.
       upgrade: () => upgradeActor({ ...changedLogin, authorize, guards }),
     },
     {
       inherited: 'guards.send',
       // @ts-expect-error The original guard expects usr_ IDs.
-      upgrade: () => upgradeActor({ ...changedLogin, authorize, session }),
+      upgrade: () => upgradeActor({ ...changedLogin, authorize, initialize }),
     },
   ])(
     'rejects a changed model ID prefix for inherited $inherited',
@@ -269,7 +268,12 @@ describe('makeIdentity', () => {
   );
 
   it('accepts the changed model ID after replacing all three policies', () => {
-    const next = upgradeActor({ ...changedLogin, authorize, session, guards });
+    const next = upgradeActor({
+      ...changedLogin,
+      authorize,
+      initialize,
+      guards,
+    });
     expect(next.authorize).toBe(authorize);
   });
 
@@ -289,12 +293,13 @@ describe('makeIdentity', () => {
     const withdrawn = upgradeActor({
       from: protectedMember,
       contracts: { send: null },
-      session: null,
+      exposedModels: null,
+      initialize: null,
     });
     expect(withdrawn.contracts).toEqual({});
     expect(withdrawn.historicalContracts.send).toBe(send);
     expect(withdrawn.guards.send).toBe(protectedMember.guards.send);
-    expect(withdrawn.session).toBeUndefined();
+    expect(withdrawn.initialize).toBeUndefined();
     expect(withdrawn.identityBindings?.send?.identityBindings).toEqual({
       sender: 'chatUserId',
     });
@@ -570,7 +575,6 @@ describe('makeIdentity', () => {
         db: member.db,
         selections: {},
         exposedModels: {},
-        session: {},
         // @ts-expect-error A credentials schema cannot stand in for identity.
         authentication: {
           credentialsSchema: Schema.String,
@@ -600,7 +604,6 @@ describe('makeIdentity', () => {
       version: 1,
       db,
       exposedModels: db.models,
-      session: {},
       authentication: {
         identity: chat,
         credentialsSchema: Schema.String,
@@ -830,7 +833,7 @@ describe('makeIdentity', () => {
         identityBindings: { sender: 'chatUserId' },
       },
     });
-    expect(release.actors.operator?.session).toBeUndefined();
+    expect(release.actors.operator?.initialize).toBeUndefined();
     expect(service.contracts).toEqual({});
     assert('service' in release);
     expect(release.service.trustedContracts).toEqual({});
@@ -886,7 +889,6 @@ describe('makeIdentity', () => {
       version: 1,
       db,
       exposedModels: db.models,
-      session: {},
       contracts: {},
       selections: {
         receipt: db.findMany(receiptV1, {
@@ -1022,14 +1024,12 @@ describe('makeIdentity', () => {
       },
       db: messageDb,
       exposedModels: messageModels,
-      session: {
-        initialize: {
-          command: post,
-          payload: () =>
-            Effect.sync(() => {
-              initialized = true;
-            }),
-        },
+      initialize: {
+        command: post,
+        payload: () =>
+          Effect.sync(() => {
+            initialized = true;
+          }),
       },
       selections: messageSelections,
       accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),

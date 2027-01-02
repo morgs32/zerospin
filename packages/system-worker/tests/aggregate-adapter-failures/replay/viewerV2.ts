@@ -4,6 +4,6 @@ import { viewerV1 } from './viewerV1.ts';
 
 export const viewerV2 = upgradeActor({
   from: viewerV1,
-  session: null,
+  exposedModels: null,
   contracts: { afterRefusal: null },
 });

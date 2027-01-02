@@ -3574,20 +3574,16 @@ aggregateTest.each(['forged', 'invalid payload'] as const)(
       selections: original.actors.viewer.selections,
       contracts: {},
       exposedModels: original.actors.viewer.exposedModels,
-      session: {
-        initialize: {
-          command: original.contracts.changeAggregateReservation,
-          payload: () =>
-            mode === 'forged'
-              ? Effect.fail(
-                  makeZerospinError('aggregate-admission-backlog-full'),
-                )
-              : Effect.succeed({
-                  reservationId: 42,
-                  expiresAt: 1000,
-                  action: 'create',
-                }),
-        },
+      initialize: {
+        command: original.contracts.changeAggregateReservation,
+        payload: () =>
+          mode === 'forged'
+            ? Effect.fail(makeZerospinError('aggregate-admission-backlog-full'))
+            : Effect.succeed({
+                reservationId: 42,
+                expiresAt: 1000,
+                action: 'create',
+              }),
       },
     });
     const release = makeAggregate({
