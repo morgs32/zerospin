@@ -93,7 +93,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       command,
       identity: key.identity,
     });
-    selectionDenied = authorization?._tag !== 'Authorized';
+    selectionDenied = authorization?._tag === 'ActorAccessDenied';
     serviceIndex = command.serviceIndex;
     dispositionChainHash = nextHash;
   }
