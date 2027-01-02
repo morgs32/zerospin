@@ -853,6 +853,13 @@ const fixturePlacements: Readonly<
     ],
     runner: 'system',
   },
+  'shopping-reservation-deadline': {
+    releases: [
+      serviceRelease('marketplace', 1, 'marketplaceV1.ts', 'marketplaceV1'),
+      serviceRelease('marketplace', 2, 'marketplaceV2.ts', 'marketplaceV2'),
+    ],
+    runner: { serviceName: 'marketplace', serviceVersion: 1 },
+  },
   'service-external-delivery-disconnect': {
     releases: externalDeliveryReleases,
     runner: 'system',
@@ -945,6 +952,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'service-external-delivery-pinned',
       'service-external-delivery-pinned-branch',
     ],
+    'service-external-delivery-payment': ['shopping-reservation-deadline'],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-publication': ['service-publication-v1'],
     'service-replay': ['service-replay-historical'],
@@ -988,7 +996,13 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
   if (!existsSync(configPath)) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
-  const placement = fixturePlacements[name];
+  const placement =
+    name === 'team-digest-alarm-scope'
+      ? ({
+          ...fixturePlacements['team-digest']!,
+          runner: { aggregateName: 'team', aggregateVersion: 3 },
+        } as const)
+      : fixturePlacements[name === 'team-digest-hosted' ? 'team-digest' : name];
   const pinnedAggregate =
     name === 'aggregate-adapter-failures-pinned' ||
     name === 'aggregate-adapter-failures-pinned-rebuild';
@@ -1179,7 +1193,8 @@ async function makeFixturePlacement(
   const fixtureBuckets =
     pauseServiceOriginals ||
     externalDelivery ||
-    project === 'service-external-delivery-payment'
+    project === 'service-external-delivery-payment' ||
+    project === 'shopping-reservation-deadline'
       ? ['BUCKET', 'PINNED_PROVIDER']
       : ['BUCKET'];
   const externalDeliveryTestWorkers = resolve(
@@ -1256,6 +1271,9 @@ async function makeFixturePlacement(
       ...bindings,
       ...(hostedSelectionConsumer && {
         ZEROSPIN_HOSTED_DEPLOYMENT_KEY: 'selection-hosted-workerd',
+      }),
+      ...(project === 'team-digest-hosted' && {
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: 'team-digest-hosted',
       }),
       ...(fileSessions && {
         ...fileSessions.clerk,
@@ -1598,6 +1616,18 @@ async function makeFixturePlacement(
               owner.release.aggregateName === 'team' &&
               owner.release.aggregateVersion === 3
                 ? { pauseTeamDigestOriginals: true }
+                : {}),
+              ...(project === 'team-digest' &&
+              'aggregateName' in owner.release &&
+              owner.release.aggregateName === 'team' &&
+              owner.release.aggregateVersion === 4
+                ? { observeTeamSchedulingPages: true }
+                : {}),
+              ...((project === 'team-digest' ||
+                project === 'team-digest-hosted') &&
+              'serviceName' in owner.release &&
+              owner.release.serviceName === 'digest-service'
+                ? { holdDigestSchedulerReply: true }
                 : {}),
               ...(pauseServiceOriginals
                 ? {
@@ -2338,6 +2368,8 @@ async function bundleTestWorker(
     pauseServiceOriginals?: boolean;
     pauseServiceReplay?: boolean;
     pauseTeamDigestOriginals?: boolean;
+    observeTeamSchedulingPages?: boolean;
+    holdDigestSchedulerReply?: boolean;
     serviceInitializerBarrier?: string;
     observeServiceReplayFrom?: string;
   },
@@ -2345,6 +2377,8 @@ async function bundleTestWorker(
   const wrapOwner =
     options?.withOwnerFaults ||
     options?.pauseTeamDigestOriginals ||
+    options?.observeTeamSchedulingPages ||
+    options?.holdDigestSchedulerReply ||
     options?.pauseServiceReplay ||
     options?.serviceInitializerBarrier !== undefined ||
     options?.observeServiceReplayFrom !== undefined;
@@ -2384,6 +2418,66 @@ async function bundleTestWorker(
                       }
                     }
                     return super.deliverCommands(commands);
+                  }
+                }
+              `
+                  : ''
+              }
+              ${
+                options?.observeTeamSchedulingPages
+                  ? `
+                import {
+                  AggregateActorVersionRepo as SchedulingActorRepo,
+                  AggregateVersionRepo as SchedulingRepo,
+                } from 'pinned-owner';
+                const pagePrefix = key => 'team-scheduler-pages/' + key.aggregateId + '/';
+                export class AggregateVersionRepo extends SchedulingRepo {
+                  async activateScheduling(actors) {
+                    const prefix = pagePrefix(this.key);
+                    if (!await env.BUCKET.head(prefix + 'observe')) {
+                      return super.activateScheduling(actors);
+                    }
+                    const { objects } = await env.BUCKET.list({ prefix: prefix + 'page/' });
+                    await env.BUCKET.put(prefix + 'page/' + objects.length, JSON.stringify(actors));
+                    return super.activateScheduling(actors);
+                  }
+                }
+                export class AggregateActorVersionRepo extends SchedulingActorRepo {
+                  async wakeActorSchedules() {
+                    const reply = await super.wakeActorSchedules();
+                    const prefix = pagePrefix(this.key);
+                    if (this.key.actorName !== 'member' &&
+                        Object.values(this.key.identity).includes('user_bob') &&
+                        await env.BUCKET.head(prefix + 'page/2') &&
+                        await env.BUCKET.head(prefix + 'lose-reply')) {
+                      await env.BUCKET.delete(prefix + 'lose-reply');
+                      throw new Error('Lose Bob’s Actor wake acknowledgement on page three');
+                    }
+                    return reply;
+                  }
+                }
+              `
+                  : ''
+              }
+              ${
+                options?.holdDigestSchedulerReply
+                  ? `
+                import { ServiceVersionRepo as DigestRepo } from 'pinned-owner';
+                export class ServiceVersionRepo extends DigestRepo {
+                  async activateScheduling(actors) {
+                    const reply = await super.activateScheduling(actors);
+                    const control = await env.BUCKET.get('digest-scheduler-reply/control');
+                    if (!control || reply.result._tag === 'Failure') return reply;
+                    const phase = await control.text();
+                    const prefix = 'digest-scheduler-reply/' + phase + '/';
+                    await env.BUCKET.put(prefix + 'reconciled', JSON.stringify(actors));
+                    const deadline = Date.now() + 20_000;
+                    while (!await env.BUCKET.head(prefix + 'reply')) {
+                      if (Date.now() >= deadline) throw new Error('Scheduler reply barrier expired');
+                      await new Promise(resolve => setTimeout(resolve, 10));
+                    }
+                    if (phase === 'hosted') throw new Error('Lost scheduler page reply');
+                    return reply;
                   }
                 }
               `

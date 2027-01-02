@@ -9,14 +9,9 @@ import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import { asc } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
-import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 
 const { commandSchedules } = commandScheduleDbConfig.schema;
-
-type IOwnerRelease =
-  | { aggregateName: string; aggregateVersion: number; aggregateId: string }
-  | { serviceName: string; serviceVersion: number };
 
 type IScheduledOffer = {
   origin: 'scheduled';
@@ -28,9 +23,9 @@ type IScheduledOffer = {
 };
 
 /** Offer the current pending occurrence. The Chain commit makes it immutable. */
-export function registerCommandScheduleWake<R>(props: {
+export function registerScheduleAlarm<R>(props: {
   db: () => IDb;
-  key: IOwnerRelease;
+  designated: Effect.Effect<boolean, unknown, R>;
   hook: string;
   wake: IWakeRegistry<R>;
   caughtUp: Effect.Effect<boolean, unknown, R>;
@@ -39,7 +34,7 @@ export function registerCommandScheduleWake<R>(props: {
   ) => Effect.Effect<boolean, unknown, R>;
   admit: (offer: IScheduledOffer) => Effect.Effect<unknown, unknown, R>;
 }) {
-  const { key, wake } = props;
+  const { wake } = props;
   let dormant = false;
   let recoverPending = true;
   let wakeGeneration = 0;
@@ -68,15 +63,10 @@ export function registerCommandScheduleWake<R>(props: {
         return;
       }
       const generation = wakeGeneration;
-      const spec = yield* getCurrentAcceptedSystemSpec();
-      const designated =
-        'aggregateName' in key
-          ? spec.aggregates[key.aggregateName]?.scheduleDispatcher ===
-            key.aggregateVersion
-          : spec.services[key.serviceName]?.scheduleDispatcher ===
-            key.serviceVersion;
+      const designated = yield* props.designated;
+      if (generation !== wakeGeneration) return;
       if (!designated) {
-        if (generation === wakeGeneration) dormant = true;
+        dormant = true;
         return;
       }
       if (recoverPending) {
@@ -92,7 +82,8 @@ export function registerCommandScheduleWake<R>(props: {
             retireCommandSchedule(db, occurrence);
           }
         }
-        if (generation === wakeGeneration) recoverPending = false;
+        if (generation !== wakeGeneration) return;
+        recoverPending = false;
       }
       const due = readDueCommandSchedule(db, now);
       if (!due) return;
@@ -109,6 +100,7 @@ export function registerCommandScheduleWake<R>(props: {
       // Projection commits take this permit too. Keep the reread, admission
       // and acknowledgement ordered with replacements and cancellations.
       yield* Effect.gen(function* () {
+        if (generation !== wakeGeneration) return;
         const row = readDueCommandSchedule(db, Date.now());
         if (!row) return;
         const { commandName, contractVersion, payload } =
@@ -143,9 +135,26 @@ export function registerCommandScheduleWake<R>(props: {
       }).pipe(wake.commitWithRecovery);
     }),
   });
-  return Effect.sync(() => {
+  const projectionCommitted = Effect.sync(() => {
     wakeGeneration++;
-    dormant = false;
-    recoverPending = true;
-  }).pipe(Effect.andThen(() => wake.reconcile()));
+    if (dormant) {
+      dormant = false;
+      recoverPending = true;
+    }
+  });
+
+  return {
+    reconcile: Effect.sync(() => {
+      wakeGeneration++;
+      dormant = false;
+      recoverPending = true;
+    }).pipe(Effect.andThen(() => wake.reconcile())),
+    // A projection can commit after its physical key was passed by activation.
+    // Reconsider the dispatcher independently of the activation page.
+    projectionCommitted,
+    commitProjection: <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+      wake.commitWithRecovery(
+        transaction.pipe(Effect.tap(projectionCommitted)),
+      ),
+  };
 }

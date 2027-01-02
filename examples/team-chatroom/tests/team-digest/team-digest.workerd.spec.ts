@@ -15,6 +15,7 @@ import {
 } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
 import {
   evictDurableObject,
+  reset,
   runDurableObjectAlarm,
   runInDurableObject,
   SELF,
@@ -23,13 +24,15 @@ import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Inspect and pause Chain admission in the real system Worker. */
+import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
 import { aggregateChainNameUtils } from '../../../../packages/system-worker/src/AggregateChain/aggregateChainName.ts';
 import { ServiceChain } from '../../../../packages/system-worker/src/ServiceChain/ServiceChain.ts';
 import { serviceChainNameUtils } from '../../../../packages/system-worker/src/ServiceChain/serviceChainName.ts';
+import { SCHEDULER_ACTIVATION_KEY } from '../../../../packages/system-worker/src/SystemRepo/initialize/activateScheduling.ts';
 import { PENDING_OWNER_INITIALIZATION } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { deferAlarm } from '../selection/deferAlarm.ts';
@@ -160,6 +163,10 @@ beforeEach(async () => {
   const api = getNativeSystemApi(getInstanceSystemId());
   await Effect.runPromise(api.acceptSystemSpec());
   await Effect.runPromise(api.initialize());
+});
+
+afterEach(async () => {
+  await reset();
 });
 
 it('requires a release that declares a scheduling hook and contract', () => {
@@ -372,7 +379,7 @@ it('replaces and cancels independent jobs and checks current Member eligibility 
   ).toMatchObject({ rows: [] });
 }, 65_000);
 
-it('recovers an interrupted dispatcher handoff and delivers the successor schedule to Bob', async () => {
+it('resumes at the unacknowledged Actor page and delivers the successor schedule to Bob', async () => {
   using _fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation((input, init) => SELF.fetch(input, init));
@@ -389,6 +396,7 @@ it('recovers an interrupted dispatcher handoff and delivers the successor schedu
     aggregateId,
   );
   const incumbent: { offer?: IOffer; switched: boolean } = { switched: false };
+  let allowSuccessor = false;
   const offeredAt = new Map<string, number>();
   using noNodePush = vi.spyOn(
     AggregateChain.prototype,
@@ -404,6 +412,9 @@ it('recovers an interrupted dispatcher handoff and delivers the successor schedu
       }
       const key = input.schedule.key;
       if (!offeredAt.has(key)) offeredAt.set(key, Date.now());
+      if (input.aggregateId === aggregateId && !allowSuccessor) {
+        throw new Error('Hold successor admission until activation recovers');
+      }
       return admit.call(this, input);
     });
   expect(
@@ -502,8 +513,121 @@ it('recovers an interrupted dispatcher handoff and delivers the successor schedu
     await evictDurableObject(chain);
     expect(await pending()).toEqual(activation);
   }
+  // Registered Admin keys sort ahead of Bob's digest Actor and fill two pages.
+  // The addressed release only wakes Actors with scheduled contracts.
+  const registeredActors = (
+    await rpc(
+      catalog.getRepoRegistrations({ repoType: 'AggregateActorVersionRepo' }),
+    )
+  ).filter(registration => {
+    const key = Effect.runSync(
+      aggregateActorVersionRepoNameUtils.parseName(registration.repoName),
+    );
+    return key.aggregateId === aggregateId && key.aggregateVersion === 4;
+  });
+  const registeredActor = registeredActors.find(({ repoName }) => {
+    const key = Effect.runSync(
+      aggregateActorVersionRepoNameUtils.parseName(repoName),
+    );
+    return (
+      key.actorName !== 'member' &&
+      Object.values(key.identity).includes('user_bob')
+    );
+  });
+  if (!registeredActor) {
+    throw new Error('Missing Bob’s successor Actor registration');
+  }
+  const bobKey = Effect.runSync(
+    aggregateActorVersionRepoNameUtils.parseName(registeredActor.repoName),
+  );
+  const admin = system.aggregates.team.releases[4].actors.admin;
+  const padding = Array.from(
+    { length: 201 },
+    (_, index) => `paging-${String(index).padStart(3, '0')}`,
+  );
+  for (const userId of padding) {
+    await rpc(
+      catalog.registerRepo({
+        systemSpecHash: successor.hash,
+        registration: {
+          repoType: 'AggregateActorVersionRepo',
+          repoName: Effect.runSync(
+            aggregateActorVersionRepoNameUtils.makeName({
+              ...bobKey,
+              actorName: 'admin',
+              actorVersion: admin.version,
+              identity: { userId },
+            }),
+          ),
+          tableNames: registeredActor.tableNames,
+        },
+      }),
+    );
+  }
+  const pagePrefix = 'team-scheduler-pages/' + aggregateId + '/';
+  const pages = async () => {
+    const { objects } = await env.BUCKET.list({ prefix: pagePrefix + 'page/' });
+    return Promise.all(
+      objects.map(async ({ key }) => {
+        const page = await env.BUCKET.get(key);
+        if (!page) throw new Error('Missing scheduler page ' + key);
+        return page.json<readonly unknown[]>();
+      }),
+    );
+  };
+  await env.BUCKET.put(pagePrefix + 'observe', '');
+  await env.BUCKET.put(pagePrefix + 'lose-reply', '');
+  await runInDurableObject(catalog, (_, { storage }) => {
+    deferAlarm(storage);
+  });
+  await expect(
+    Effect.runPromise(getNativeSystemApi(getInstanceSystemId()).initialize()),
+  ).rejects.toThrow('Native SystemApi.initialize failed');
+  const interruptedPages = await pages();
+  expect(interruptedPages.map(page => page.length)).toEqual([
+    100,
+    100,
+    registeredActors.length + 1,
+  ]);
+  expect(interruptedPages[2]).toContainEqual(expect.objectContaining(bobKey));
+  expect(await env.BUCKET.head(pagePrefix + 'lose-reply')).toBeNull();
+  expect(await pending()).toEqual(activation);
+  expect(await deliveries(aggregateId)).toEqual([]);
+
+  // This physical Actor key sorts behind the paused owner cursor. Its digest
+  // must run while the activation attempt is still waiting for its page reply.
+  const lateId = 'aaa-late-team';
+  const latePagePrefix = 'team-scheduler-pages/' + lateId + '/';
+  await env.BUCKET.put(latePagePrefix + 'observe', '');
+  const lateTeam = systemApi().getAggregateApi(
+    system.aggregates.team.releases[4],
+    lateId,
+  );
+  expect(
+    await Effect.runPromise(lateTeam.addTeamMember({ userId: 'user_bob' })),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(
+    await Effect.runPromise(
+      lateTeam.setTeamAdmin({ userId: 'user_bob', admin: true }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  await expect
+    .poll(() => deliveries(lateId), window)
+    .toContainEqual({
+      recipientId: 'user_bob',
+      throughIndex: 2,
+      flavor: 'successor',
+    });
+  expect(await pending()).toEqual(activation);
+
+  await evictDurableObject(catalog);
   expect(await runDurableObjectAlarm(catalog)).toBe(true);
   await expect.poll(pending, window).toBeUndefined();
+  expect(await pages()).toEqual([...interruptedPages, interruptedPages[2]]);
+  expect(
+    (await env.BUCKET.list({ prefix: latePagePrefix + 'page/' })).objects,
+  ).toEqual([]);
+  allowSuccessor = true;
   const recoveredChain = chainFor(aggregateId);
   expect(recoveredChain.id.toString()).toBe(chain.id.toString());
   expect(await rpc(catalog.getAcceptedSystemSpec())).toMatchObject({
@@ -875,3 +999,79 @@ it('recovers a lost admission across handoff before evaluation and keeps the rep
     await Effect.runPromise(Fiber.interrupt(nextSource));
   }
 }, 80_000);
+
+it('preserves a successor scheduler page when a superseded local attempt replies', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, (_, { storage }) => {
+    deferAlarm(storage);
+  });
+  const checkpoint = () =>
+    runInDurableObject(catalog, (_, { storage: { kv } }) => ({
+      scheduler: kv.get(SCHEDULER_ACTIVATION_KEY),
+      owner: kv.get(PENDING_OWNER_INITIALIZATION),
+    }));
+  const api = getNativeSystemApi(getInstanceSystemId());
+  const successorSpec = makeSystemSpec({ system: dispatcher(4) });
+  const control = 'digest-scheduler-reply/control';
+  const phase = (name: 'incumbent' | 'successor') => {
+    const prefix = 'digest-scheduler-reply/' + name + '/';
+    return {
+      select: () => env.BUCKET.put(control, name),
+      reconciled: () =>
+        expect
+          .poll(() => env.BUCKET.head(prefix + 'reconciled'), window)
+          .not.toBeNull(),
+      reply: () => env.BUCKET.put(prefix + 'reply', ''),
+    };
+  };
+  const incumbent = phase('incumbent');
+  const successor = phase('successor');
+  await incumbent.select();
+  try {
+    const stale = Effect.runPromise(api.initialize());
+    await Promise.race([
+      incumbent.reconciled(),
+      stale.then(() =>
+        expect.fail('Incumbent finished before its scheduler reply'),
+      ),
+    ]);
+    const first = await checkpoint();
+    expect(first.owner).toBeDefined();
+
+    await rpc(catalog.registerSystemSpec({ spec: successorSpec }));
+    using _serving = useServingSpec(successorSpec);
+    await successor.select();
+    const current = Effect.runPromise(api.initialize());
+    try {
+      await Promise.race([
+        successor.reconciled(),
+        current.then(() =>
+          expect.fail('Successor finished before its scheduler reply'),
+        ),
+      ]);
+      const second = await checkpoint();
+      expect(second).toMatchObject({
+        owner: { hash: successorSpec.hash },
+        scheduler: { page: { actorNames: [] } },
+      });
+      expect(second.owner).not.toEqual(first.owner);
+      expect(second.scheduler).not.toEqual(first.scheduler);
+
+      await incumbent.reply();
+      await expect(stale).rejects.toThrow(
+        'is not the currently registered selection',
+      );
+      expect(await checkpoint()).toEqual(second);
+    } finally {
+      await successor.reply();
+    }
+    await current;
+    expect(await checkpoint()).toEqual({
+      owner: undefined,
+      scheduler: undefined,
+    });
+  } finally {
+    await env.BUCKET.delete(control);
+    await Promise.all([incumbent.reply(), successor.reply()]);
+  }
+}, 30_000);

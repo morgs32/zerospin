@@ -2,13 +2,16 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
+import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset } from 'cloudflare:test';
+import { reset, runDurableObjectAlarm } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, vi } from 'vitest';
+
+import { testIn } from '../../../../packages/system-worker/tests/workerdProject.ts';
 
 import { marketplaceV1 } from './marketplaceV1.ts';
 import { system } from './system.ts';
@@ -17,6 +20,8 @@ const release = { serviceName: 'marketplace', serviceVersion: 1 };
 const rebuiltRelease = { ...release, serviceVersion: 2 };
 const db = makeQueryDbVersion({ models: marketplaceV1.models });
 const { order, promotionReservation } = db.models;
+const it = testIn('service-external-delivery-payment');
+const deadlineTest = testIn('shopping-reservation-deadline');
 
 beforeEach(async () => {
   await reset();
@@ -81,6 +86,114 @@ it('commits and cancels the Marketplace expiry occurrence with the hold', async 
   ).toMatchObject({ _tag: 'Success' });
   expect(await timers()).toEqual([]);
 });
+
+deadlineTest(
+  'expires the Marketplace hold once at its persisted deadline',
+  async () => {
+    const systemId = getInstanceSystemId();
+    const api = getNativeSystemApi(systemId);
+    const localRepo = env.SERVICE_VERSION_REPO.getByName(
+      `svr_${systemId}/${release.serviceName}/${release.serviceVersion}`,
+    );
+    const repo = Effect.runSync(
+      getServiceVersionRepo({ key: { ...release, systemId } }),
+    );
+    const chain = Effect.runSync(
+      getServiceChain({ key: { systemId, serviceName: release.serviceName } }),
+    );
+    let now = Date.UTC(2099, 0, 1);
+    using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const payload = {
+      userId: 'user_expiry',
+      cartId: 'crt_expiry',
+      reservationId: 'prv_expiry',
+      promotion: 'half-off',
+    } as const;
+    const reserved = await Effect.runPromise(
+      api.executeServiceCommand(marketplaceV1, {
+        contractName: 'reservePromotion',
+        payload,
+      }),
+    );
+    if (reserved._tag !== 'Success') {
+      expect.fail('Expected a Marketplace reservation');
+    }
+    const hold = Schema.decodeUnknownSync(
+      Schema.Struct({
+        status: Schema.Literal('reserved'),
+        expiresAt: Schema.Int,
+      }),
+    )(reserved.success);
+    const occurrence = { key: 'expiry/prv_expiry', sourceIndex: 1 };
+    const pending = async () =>
+      (
+        await Effect.runPromise(
+          readRpcEnvelope(
+            await repo.getRepoTableRows({ tableName: 'commandSchedules' }),
+          ),
+        )
+      ).rows;
+    const admission = async () =>
+      (await chain.readScheduledCommandAdmission(occurrence)).result;
+    const reservations = () =>
+      Effect.runPromise(
+        api.executeServiceQuery({
+          ...release,
+          query: db.findMany(promotionReservation),
+        }),
+      );
+
+    expect(await pending()).toMatchObject([
+      { ...occurrence, dueAt: hold.expiresAt },
+    ]);
+    now = hold.expiresAt - 1;
+    expect(await runDurableObjectAlarm(localRepo)).toBe(true);
+    expect(await admission()).toEqual({ _tag: 'Success', success: null });
+    expect(await reservations()).toMatchObject([
+      { id: payload.reservationId, status: 'reserved' },
+    ]);
+
+    now = hold.expiresAt;
+    expect(await runDurableObjectAlarm(localRepo)).toBe(true);
+    const admitted = await admission();
+    expect(admitted).toMatchObject({
+      _tag: 'Success',
+      success: { ownerIndex: 2 },
+    });
+    await expect
+      .poll(
+        async () => (await chain.getServiceCommand({ serviceIndex: 2 })).result,
+        { timeout: 10_000 },
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          origin: 'scheduled',
+          schedule: occurrence,
+          serviceVersion: 1,
+          commandName: 'expireReservation',
+          outcome: { _tag: 'Success' },
+        },
+      });
+    expect(await reservations()).toMatchObject([
+      {
+        id: payload.reservationId,
+        status: 'expired',
+        expiresAt: hold.expiresAt,
+      },
+    ]);
+
+    await runDurableObjectAlarm(localRepo);
+    expect(await pending()).toEqual([]);
+    expect(await admission()).toEqual(admitted);
+    expect((await chain.getServiceCommand({ serviceIndex: 3 })).result).toEqual(
+      {
+        _tag: 'Success',
+        success: null,
+      },
+    );
+  },
+);
 
 it.each([
   {

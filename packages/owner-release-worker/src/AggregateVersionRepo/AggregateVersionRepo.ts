@@ -17,6 +17,7 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
+import { AggregateActorVersionKeySchema } from '@zerospin/system-worker/AggregateActorVersionRepo/aggregateActorVersionRepoName';
 import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import { getSnapshot } from '@zerospin/system-worker/aggregateProjection/getSnapshot/getSnapshot';
@@ -32,7 +33,10 @@ import {
   AggregateInvocation,
   makeAggregateContinuationAcknowledgementSchema,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
-import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
+import {
+  getCurrentAcceptedSystemSpec,
+  getSystemSpec,
+} from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
 import {
   prepareRepoStartup,
   readCommittedStorage,
@@ -72,7 +76,7 @@ import {
   getLocalAggregateActorVersionRepo,
   getLocalAggregateVersionChain,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
-import { registerCommandScheduleWake } from '@zerospin/system-worker/projection/registerCommandScheduleWake';
+import { registerScheduleAlarm } from '@zerospin/system-worker/projection/registerScheduleAlarm';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
@@ -192,58 +196,113 @@ export class AggregateVersionRepo
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
-  readonly #scheduleWake = registerCommandScheduleWake({
-    db: () => this.db,
-    key: this.key,
-    hook: 'owner',
-    wake: makeWakeRegistry(this.repoAlarms),
-    caughtUp: Effect.gen({ self: this }, function* () {
-      const { systemId, aggregateName, aggregateId } = this.key;
-      const chain = yield* getAggregateChain({
-        key: { systemId, aggregateName, aggregateId },
-      });
-      const { lastIndex } = yield* Effect.promise(() =>
-        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      return (
-        readAggregateMaterializationHead(this.db).aggregateIndex >= lastIndex
-      );
-    }),
-    recover: occurrence =>
-      Effect.gen({ self: this }, function* () {
+  readonly #scheduling = this.#registerScheduling();
+
+  #registerScheduling() {
+    return registerScheduleAlarm({
+      db: () => this.db,
+      designated: getCurrentAcceptedSystemSpec().pipe(
+        Effect.map(
+          spec =>
+            spec.aggregates[this.key.aggregateName]?.scheduleDispatcher ===
+            this.key.aggregateVersion,
+        ),
+      ),
+      hook: 'owner',
+      wake: makeWakeRegistry(this.repoAlarms),
+      caughtUp: Effect.gen({ self: this }, function* () {
         const { systemId, aggregateName, aggregateId } = this.key;
         const chain = yield* getAggregateChain({
           key: { systemId, aggregateName, aggregateId },
         });
-        const admission = yield* Effect.promise(() =>
-          chain.readScheduledCommandAdmission(occurrence),
+        const { lastIndex } = yield* Effect.promise(() =>
+          chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
-        return admission !== null;
+        return (
+          readAggregateMaterializationHead(this.db).aggregateIndex >= lastIndex
+        );
       }),
-    admit: offer =>
-      Effect.gen({ self: this }, function* () {
-        const { systemId, aggregateName, aggregateId, aggregateVersion } =
-          this.key;
-        const chain = yield* getAggregateChain({
-          key: { systemId, aggregateName, aggregateId },
-        });
-        return yield* Effect.promise(() =>
-          chain.admitScheduledAggregateCommand({
-            ...offer,
-            aggregateName,
-            aggregateId,
-            aggregateVersion,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-      }),
-  });
+      recover: occurrence =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, aggregateName, aggregateId } = this.key;
+          const chain = yield* getAggregateChain({
+            key: { systemId, aggregateName, aggregateId },
+          });
+          const admission = yield* Effect.promise(() =>
+            chain.readScheduledCommandAdmission(occurrence),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          return admission !== null;
+        }),
+      admit: offer =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, aggregateName, aggregateId, aggregateVersion } =
+            this.key;
+          const chain = yield* getAggregateChain({
+            key: { systemId, aggregateName, aggregateId },
+          });
+          return yield* Effect.promise(() =>
+            chain.admitScheduledAggregateCommand({
+              ...offer,
+              aggregateName,
+              aggregateId,
+              aggregateVersion,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
+  }
 
-  async reconcileScheduleWake(): Promise<
-    IRpcEnvelope<void, IZerospinErrorJson>
-  > {
-    await this.activate();
+  /** Reconcile local alarms for one page of the physical Actor inventory. */
+  async activateScheduling(
+    input: unknown,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          const actorKeys = yield* Schema.decodeUnknownEffect(
+            Schema.Array(Schema.toType(AggregateActorVersionKeySchema)),
+          )(input, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'actor-capability-mismatch',
+              prefix: 'Invalid Aggregate Actor inventory page',
+            }),
+          );
+          for (const key of actorKeys) {
+            if (
+              key.systemId !== this.key.systemId ||
+              key.aggregateName !== this.key.aggregateName ||
+              key.aggregateVersion !== this.key.aggregateVersion ||
+              key.aggregateId !== this.key.aggregateId
+            ) {
+              return yield* makeZerospinError('actor-capability-mismatch');
+            }
+          }
+          yield* Effect.promise(this.activate);
+          yield* this.#scheduling.reconcile;
+          const { actors } = this.#getRelease();
+          yield* Effect.forEach(
+            actorKeys,
+            key =>
+              Effect.gen(function* () {
+                const actor = Object.hasOwn(actors, key.actorName)
+                  ? actors[key.actorName]
+                  : undefined;
+                if (
+                  !actor ||
+                  actor.version !== key.actorVersion ||
+                  !Object.keys(actor.scheduledContracts ?? {}).length
+                ) {
+                  return;
+                }
+                const repo = yield* getLocalAggregateActorVersionRepo({ key });
+                yield* Effect.promise(() => repo.wakeActorSchedules()).pipe(
+                  Effect.flatMap(readRpcEnvelope),
+                );
+              }),
+            { concurrency: 8, discard: true },
+          );
+        }),
+      ),
     );
   }
 
@@ -441,7 +500,7 @@ export class AggregateVersionRepo
               key: this.key,
               execution: this.#execution,
               captureActorDiscoveries: this.#actorDiscovery.capture,
-              commitWithRecovery: this.repoAlarms.commitWithRecovery,
+              commitWithRecovery: this.#scheduling.commitProjection,
               prepareReplayPayload: this.prepareReplayPayload,
             }).pipe(
               Effect.provideService(AggregateChains, {
@@ -507,7 +566,7 @@ export class AggregateVersionRepo
           aggregateRelease,
           execution: this.#execution,
           captureActorDiscoveries: this.#actorDiscovery.capture,
-          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          commitWithRecovery: this.#scheduling.commitProjection,
           prepareReplayPayload: this.prepareReplayPayload,
           publishThrough: index =>
             this.#aggregateVersionChainOutbox.drain(index),
@@ -542,7 +601,7 @@ export class AggregateVersionRepo
           key: this.key,
           execution: this.#execution,
           captureActorDiscoveries: this.#actorDiscovery.capture,
-          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          commitWithRecovery: this.#scheduling.commitProjection,
           replayThrough: index =>
             this.replayCommandsFanoutSubscriber(this.key).catchup(index),
         }).pipe(
@@ -725,7 +784,7 @@ export class AggregateVersionRepo
         key: this.key,
         db: this.db,
         getSystemSpec,
-        commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        commitWithRecovery: this.#scheduling.commitProjection,
       }).pipe(makeWorkerRpcEnvelope),
     );
   }

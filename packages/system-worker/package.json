@@ -176,11 +176,23 @@
       "import": "./src/makeDORepo/makeDurableDb.ts",
       "default": "./src/makeDORepo/makeDurableDb.ts"
     },
+    "./AggregateActorVersionRepo/aggregateActorVersionRepoName": {
+      "types": "./dist/AggregateActorVersionRepo/aggregateActorVersionRepoName.d.ts",
+      "workerd": "./src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts",
+      "import": "./src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts",
+      "default": "./src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts"
+    },
     "./AggregateVersionRepo/aggregateVersionRepoName": {
       "types": "./dist/AggregateVersionRepo/aggregateVersionRepoName.d.ts",
       "workerd": "./src/AggregateVersionRepo/aggregateVersionRepoName.ts",
       "import": "./src/AggregateVersionRepo/aggregateVersionRepoName.ts",
       "default": "./src/AggregateVersionRepo/aggregateVersionRepoName.ts"
+    },
+    "./ServiceActorVersionRepo/serviceActorVersionRepoName": {
+      "types": "./dist/ServiceActorVersionRepo/serviceActorVersionRepoName.d.ts",
+      "workerd": "./src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts",
+      "import": "./src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts",
+      "default": "./src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts"
     },
     "./ServiceVersionRepo/serviceVersionRepoName": {
       "types": "./dist/ServiceVersionRepo/serviceVersionRepoName.d.ts",
@@ -560,11 +572,11 @@
       "import": "./src/SystemRepo/releaseUse/releaseUse.ts",
       "default": "./src/SystemRepo/releaseUse/releaseUse.ts"
     },
-    "./projection/registerCommandScheduleWake": {
-      "types": "./dist/projection/registerCommandScheduleWake.d.ts",
-      "workerd": "./src/projection/registerCommandScheduleWake.ts",
-      "import": "./src/projection/registerCommandScheduleWake.ts",
-      "default": "./src/projection/registerCommandScheduleWake.ts"
+    "./projection/registerScheduleAlarm": {
+      "types": "./dist/projection/registerScheduleAlarm.d.ts",
+      "workerd": "./src/projection/registerScheduleAlarm.ts",
+      "import": "./src/projection/registerScheduleAlarm.ts",
+      "default": "./src/projection/registerScheduleAlarm.ts"
     },
     "./makeWakeRegistry/makeWakeRegistry": {
       "types": "./dist/makeWakeRegistry/makeWakeRegistry.d.ts",

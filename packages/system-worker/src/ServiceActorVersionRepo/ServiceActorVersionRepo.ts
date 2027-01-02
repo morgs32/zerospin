@@ -16,6 +16,7 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
@@ -28,7 +29,7 @@ import {
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
 import { makeActorLifetime } from '../projection/makeActorLifetime.js';
-import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
+import { registerScheduleAlarm } from '../projection/registerScheduleAlarm.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -127,45 +128,57 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     ownerRepo: getServiceVersionRepo({ key: this.key }),
   });
 
-  readonly #scheduleWake = registerCommandScheduleWake({
-    db: () => this.db,
-    key: this.key,
-    hook: `actor:${this.key.actorName}`,
-    wake: makeWakeRegistry(this.repoAlarms),
-    caughtUp: Effect.gen({ self: this }, function* () {
-      const { systemId, serviceName } = this.key;
-      const chain = yield* getServiceChain({ key: { systemId, serviceName } });
-      const { lastIndex } = yield* Effect.promise(() =>
-        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      return this.#materializedIndex() >= lastIndex;
-    }),
-    recover: occurrence =>
-      Effect.gen({ self: this }, function* () {
+  readonly #scheduling = this.#registerScheduling();
+
+  #registerScheduling() {
+    return registerScheduleAlarm({
+      db: () => this.db,
+      designated: getCurrentAcceptedSystemSpec().pipe(
+        Effect.map(
+          spec =>
+            spec.services[this.key.serviceName]?.scheduleDispatcher ===
+            this.key.serviceVersion,
+        ),
+      ),
+      hook: `actor:${this.key.actorName}`,
+      wake: makeWakeRegistry(this.repoAlarms),
+      caughtUp: Effect.gen({ self: this }, function* () {
         const { systemId, serviceName } = this.key;
         const chain = yield* getServiceChain({
           key: { systemId, serviceName },
         });
-        const admission = yield* Effect.promise(() =>
-          chain.readScheduledCommandAdmission(occurrence),
+        const { lastIndex } = yield* Effect.promise(() =>
+          chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
-        return admission !== null;
+        return this.#materializedIndex() >= lastIndex;
       }),
-    admit: offer =>
-      Effect.gen({ self: this }, function* () {
-        const { systemId, serviceName, serviceVersion } = this.key;
-        const chain = yield* getServiceChain({
-          key: { systemId, serviceName },
-        });
-        return yield* Effect.promise(() =>
-          chain.admitScheduledServiceCommand({
-            ...offer,
-            serviceName,
-            serviceVersion,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-      }),
-  });
+      recover: occurrence =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, serviceName } = this.key;
+          const chain = yield* getServiceChain({
+            key: { systemId, serviceName },
+          });
+          const admission = yield* Effect.promise(() =>
+            chain.readScheduledCommandAdmission(occurrence),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          return admission !== null;
+        }),
+      admit: offer =>
+        Effect.gen({ self: this }, function* () {
+          const { systemId, serviceName, serviceVersion } = this.key;
+          const chain = yield* getServiceChain({
+            key: { systemId, serviceName },
+          });
+          return yield* Effect.promise(() =>
+            chain.admitScheduledServiceCommand({
+              ...offer,
+              serviceName,
+              serviceVersion,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
+  }
 
   readonly #socket = serviceRepoSocket({
     ctx: this.ctx,
@@ -234,7 +247,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   async wakeActorSchedules(): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+      this.#scheduling.reconcile.pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -317,7 +330,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
                 rows,
                 db: this.db,
                 key: this.key,
-              }).pipe(this.recoveryRegistry.commitWithRecovery),
+              }).pipe(this.#scheduling.commitProjection),
             ),
             Effect.tap(() => Effect.sync(() => this.#socket.wake())),
           ),
@@ -352,7 +365,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
                   db: this.db,
                   key: this.key,
                   rows,
-                }).pipe(this.recoveryRegistry.commitWithRecovery),
+                }).pipe(this.#scheduling.commitProjection),
             });
             return;
           }
