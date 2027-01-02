@@ -199,10 +199,15 @@ const checkExternalServiceReadProtocol = Effect.fn(
     const { owner, declared } = getDeclaredOwnerRelease(spec, source);
     const sourceGroup = pendingGroups.get(ownerReleaseKey(source));
     const sourceSupports = supportsInvocationRead(source);
-    for (const [contractName, version] of Object.entries(declared.external)) {
-      const apis =
-        owner.contractVersions[contractName]?.[version]?.external?.serviceApis;
-      for (const { serviceName, serviceVersion } of Object.values(apis ?? {})) {
+    const externalContracts = mapValues(declared.external, (version, name) => ({
+      name,
+      serviceApis:
+        owner.contractVersions[name]?.[version]?.external?.serviceApis,
+    }));
+    for (const { name, serviceApis } of Object.values(externalContracts)) {
+      for (const { serviceName, serviceVersion } of Object.values(
+        serviceApis ?? {},
+      )) {
         const provider = { serviceName, serviceVersion };
         const providerSupports = supportsInvocationRead(provider);
         const ordinaryRead =
@@ -218,7 +223,7 @@ const checkExternalServiceReadProtocol = Effect.fn(
           return yield* new ExecutableReleaseDependencyError({
             code: 'system-spec-invalid',
             message:
-              `Cannot deploy ${describeRelease(source)} with external Service read ${contractName} to ${describeRelease(provider)}. ` +
+              `Cannot deploy ${describeRelease(source)} with external Service read ${name} to ${describeRelease(provider)}. ` +
               `The executable for ${describeRelease(incompatible)} predates invocation-bound Service reads.`,
           });
         }
