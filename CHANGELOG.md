@@ -10,13 +10,6 @@ Reconstruction applies retained operations and preserves that release’s
 recorded result. Replay produces neither provider calls nor duplicate original
 submission outcomes.
 
-Specify trusted calls in the owner release’s `contracts` and authenticated
-calls in individual Actor grants. Withdrawing a grant closes fresh invocation
-on adopting releases and keeps replay available. To end support, withdraw
-remaining fresh grants and declare `endSupport` on an owner upgrade. Private
-continuations register through their issuing operation and replay with the
-frozen payload and original settlement.
-
 `upgradeActor` uses separate synchronous historical identity and access adapters. A guard reaches an unavailable access field only when it
 evaluates that field’s Effect. A valid historical command that needs an
 unavailable fact advances with a release-local unsupported outcome.
@@ -43,9 +36,9 @@ identity. Trusted calls pass `{ payload }`. Use `AdapterRefused` in either
 direction when a valid input is outside the receiving version’s supported
 range. Actor upgrades adapt identity and private access independently.
 
-Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. Admitted commands now use `origin` as their sole discriminator. Trusted and authenticated direct calls both record `origin: 'direct'`. Only authenticated calls carry verified Actor facts.
+Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. Admitted commands now use `origin` as their sole discriminator. Trusted and authenticated direct calls both record `origin: 'direct'`. Only authenticated calls carry verified Actor facts. Declare authenticated grants on the Actor. Withdrawing a grant closes fresh invocation on adopting releases and preserves replay. To end support, withdraw remaining fresh grants and declare `endSupport` on an owner upgrade.
 
-Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending.
+Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending. The issuing operation registers its continuation for replay with the frozen payload and original settlement.
 
 Declare `exposedModels` on the Actor. Remove the Actor’s `session` option and move any Session initializer to the top-level `initialize` field. Use `identities` for proactive discovery. Once created, an Actor continues processing ordered evaluations through logout for the lifetime of its release. Access checks still apply.
 
@@ -57,7 +50,7 @@ Reciprocal subscriptions can start without a viewer. Declare retiring releases w
 
 Each Aggregate instance supplies its selection at enrollment and every subsequent change in commit order. Publishers retain each change until every destination that needs it has durably admitted it. The destination Chain assigns a position to each private subscription command. Each consuming release applies the update independently before granting access to its initial selection. Full Service reads return `{ aggregateId, resource }` with the original model name, version, ID, timestamps and attributes. Use `sdk.whereSource(model, { aggregateId, id })` to address one copy. In Service Session definitions, list these models under `aggregateModels`. In Aggregate Sessions, list models selected from Services under `serviceModels`. Session locks check these lists against the consuming release.
 
-Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device.
+Use `useSubmissions` or the DevTools **Submissions** tab to follow locally staged commands. Each Node keeps its own durable journal. Tabs attached to the same Node share that journal.
 
 Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. Check the SystemWorker layout and Native catalog before opening affected storage. Connected Nodes retain their pending submissions. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
