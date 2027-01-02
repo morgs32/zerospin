@@ -335,6 +335,13 @@ it('recovers only the authenticated Node’s published original outcomes', async
   });
 });
 
+it('refuses a snapshot below the requested Service index when history is unavailable', async () => {
+  expect((await snapshotThrough(1)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'fanout-catchup-history-missing' },
+  });
+});
+
 it('rejects the whole Node batch when its second payload is invalid', async () => {
   const service = reservations();
   const command = {
@@ -380,17 +387,16 @@ it('rejects the whole Node batch when its second payload is invalid', async () =
   const history = env.SERVICE_VERSION_CHAIN.getByName(
     Effect.runSync(serviceVersionChainNameUtils.makeName(key)),
   );
-  // Wait for publication, then drive the Actor delivery alarm before reading.
   expect((await versionRepo.readPage(null, 1)).result).toMatchObject({
     success: { checkpoint: { caughtUpThrough: 1 } },
   });
   expect(
     (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
   ).toMatchObject({ success: { id: admitted.id } });
-  await runDurableObjectAlarm(history);
-  await expect
-    .poll(async () => (await snapshotThrough(1)).result)
-    .toMatchObject({ _tag: 'Success', success: { serviceIndex: 1 } });
+  expect((await snapshotThrough(1)).result).toMatchObject({
+    _tag: 'Success',
+    success: { serviceIndex: 1 },
+  });
   expect(await projection()).toEqual({ head: 1, resources: [60_001] });
 });
 
