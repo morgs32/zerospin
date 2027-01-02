@@ -372,9 +372,9 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
           yield* this.#enrollment.requireReady();
           const through = request.initializedThrough;
           if (through === undefined || through <= this.#materializedIndex()) {
-            return Effect.void;
+            return;
           }
-          return Effect.promise(() =>
+          yield* Effect.promise(() =>
             this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }).pipe(
