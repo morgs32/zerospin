@@ -26,7 +26,8 @@ export class ServiceVersionRepo extends Repo {
   }
 
   async readReleaseApi(method, input) {
-    if (method === 'findUsername') {
+    const methodName = typeof method === 'string' ? method : method.method;
+    if (methodName === 'findUsername') {
       const { serviceVersion } = env.ZEROSPIN_OWNER_RELEASE;
       await env.PINNED_PROVIDER.put(
         'username-read/' + crypto.randomUUID(),
