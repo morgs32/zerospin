@@ -69,7 +69,7 @@ We recommend the `*Publisher` suffix for Aggregate and Service Actors that publi
 
 Set `subscribable: true` on the Aggregate or Service Actor to [publish its selection](/reference/sdk#actor-subscriptions). The consumer pins the exact source release and Actor in the same System. A publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
 
-An Aggregate publisher shares the selected rows from every instance with any subscribing Service. Check that every field on those rows can be shared before opting in.
+An Aggregate publisher shares its selection from every instance with any subscribing Service. Either publisher family can use `makeLimitedModel` in `exposedModels` to share only the fields subscribers need.
 
 [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) separates three decisions.
 
@@ -77,7 +77,7 @@ An Aggregate publisher shares the selected rows from every instance with any sub
 2. The authenticated `account@1` Actor on Users selects invitations addressed to the user, invitations they answered and pending offers matching one of their verified email addresses. The inbox reads this selection.
 3. The [Team invitee Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/inviteeV1.ts) binds `userId` from verified identity. Its Session exposes no Team models. For pending email invitations, `authorize` checks Clerk and records only matching invitation IDs as private access facts. Both response guards require a pending, unexpired invitation addressed to this user ID or included in those verified IDs. If the lookup fails, the guard asks email invitees to retry and still allows matching user IDs. A stale inbox entry cannot grant membership.
 
-In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service publisher can expose a limited set of fields. Its selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
+In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service publisher’s selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
 
 ## Authenticate credentials on the server
 

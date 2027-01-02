@@ -2704,6 +2704,43 @@ it.each([
     ]);
     const [start, delta] = await assignments();
     assert(start && delta);
+    expect(await rows(publisher, 'profile')).toContainEqual(
+      expect.objectContaining({
+        id: 'pro_alicebefore-stop',
+        organizationId: aggregateId,
+      }),
+    );
+    const deliveredDelta = await chain.getAggregateCommand({
+      aggregateIndex: Number(delta.destinationIndex),
+    });
+    expect(deliveredDelta.result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        origin: 'subscription',
+        commandName: 'applySubscriptionDelta',
+        contractVersion: 1,
+        publisherName: 'users',
+        publisherVersion: 1,
+        sourceIndex: 1,
+        payload: {
+          subscription: 'memberProfilePublisher',
+          previousSourceIndex: 0,
+          upserted: [
+            expect.objectContaining({
+              id: 'pro_alicebefore-stop',
+              username: 'Alice',
+            }),
+            expect.objectContaining({
+              id: 'pro_bobbefore-stop',
+              username: 'Bob',
+            }),
+          ],
+        },
+      },
+    });
+    expect(JSON.stringify(deliveredDelta.result)).not.toContain(
+      'organizationId',
+    );
     await expect.poll(streams).toMatchObject([
       {
         enrolledAt: 0,
@@ -2966,6 +3003,24 @@ it.each([
         predecessorCommandId: end.id,
       });
       expect(new Set([start.id, end.id, next.id]).size).toBe(3);
+      const deliveredInitial = await chain.getAggregateCommand({
+        aggregateIndex: Number(next.destinationIndex),
+      });
+      expect(deliveredInitial.result).toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: next.id,
+          commandName: 'startSubscription',
+          payload: {
+            rows: expect.arrayContaining(
+              profileIds.map(id => expect.objectContaining({ id })),
+            ),
+          },
+        },
+      });
+      expect(JSON.stringify(deliveredInitial.result)).not.toContain(
+        'organizationId',
+      );
       expect(await assignments()).toEqual([start, delta, end, next]);
       expect(
         (await streams()).filter(stream => stream.endCommandId === null),
@@ -2983,10 +3038,12 @@ it.each([
         ...successorAddress,
         zerospinSecretKey,
       });
-      expect(await current.profiles!('all')).toMatchObject({
+      const recoveredProfiles = await current.profiles!('all');
+      expect(recoveredProfiles).toMatchObject({
         _tag: 'Success',
         success: profileIds.map(id => ({ id })),
       });
+      expect(JSON.stringify(recoveredProfiles)).not.toContain('organizationId');
       const successorRepo = await Effect.runPromise(
         getAggregateVersionRepo({ key: { systemId, ...successorAddress } }),
       );

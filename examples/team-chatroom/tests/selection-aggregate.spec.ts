@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import { makeServiceSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -64,8 +64,11 @@ describe('Team invitation subscriptions', () => {
   });
   const models = { invitation };
   const db = sdk.makeQueryDbVersion({ models });
+  const publisherDefinition = server.defineAggregateActor({
+    name: 'directoryPublisher',
+  });
   const directoryPublisherV1 = server.makeActor({
-    definition: server.defineAggregateActor({ name: 'directoryPublisher' }),
+    definition: publisherDefinition,
     version: 1,
     db,
     subscribable: true,
@@ -136,52 +139,138 @@ describe('Team invitation subscriptions', () => {
       }),
   );
 
-  it.each([
-    [
-      'partial',
-      sdk.makeLimitedModel({
-        definition,
-        version: 1,
-        attributes: { email: invitation.attributes.email },
-        indexes: [],
+  const limitedInvitation = sdk.makeLimitedModel({
+    definition,
+    version: 1,
+    attributes: { email: invitation.attributes.email },
+    indexes: [],
+  });
+  const limitedPublisher = server.makeActor({
+    definition: publisherDefinition,
+    version: 1,
+    db,
+    subscribable: true,
+    exposedModels: { invitation: limitedInvitation },
+    selections: directoryPublisherV1.selections,
+  });
+
+  it('compiles an Aggregate publisher with the exact exposed model', () => {
+    const team = server.makeAggregate({
+      definition: aggregate,
+      version: 2,
+      models,
+      actors: { directoryPublisher: limitedPublisher },
+    });
+    const search = server.makeService({
+      definition: usersService,
+      version: 1,
+      models: {},
+      subscriptions: {
+        directoryPublisher: { aggregate, version: 2, actor: limitedPublisher },
+      },
+    });
+    const system = server.makeSystem({
+      name: 'chatroom',
+      aggregates: { team: { releases: { 2: team } } },
+      services: { users: { releases: { 1: search } } },
+    });
+
+    const queryDb = sdk.makeQueryDbVersion(search);
+    expect(queryDb.models.invitation).toBe(limitedInvitation);
+    expectTypeOf<
+      keyof typeof queryDb.models.invitation.attributes
+    >().toEqualTypeOf<'email'>();
+    expect(() =>
+      // @ts-expect-error The subscribed model uses the publisher's limited declaration.
+      queryDb.findMany(invitation),
+    ).toThrow('Read must use the exact declared model for invitation');
+    expect(() =>
+      queryDb.findMany(limitedInvitation, {
+        // @ts-expect-error The publisher did not expose note.
+        where: { note: { eq: 'private' } },
       }),
-    ],
-    [
-      'substituted',
-      sdk.makeModel({
-        definition,
-        version: 1,
-        attributes: invitation.attributes,
-        indexes: [],
-      }),
-    ],
-  ] as const)(
-    'rejects a publisher exposing a %s source model',
-    (_, invitation) => {
-      const publisher = server.makeActor({
-        definition: server.defineAggregateActor({ name: 'publisher' }),
-        version: 1,
-        db,
-        subscribable: true,
-        exposedModels: { invitation },
-        selections: directoryPublisherV1.selections,
-      });
-      const team = server.makeAggregate({
-        definition: aggregate,
-        version: 2,
-        models,
-        actors: { publisher },
-      });
-      expect(() =>
-        server.makeSystem({
-          name: 'chatroom',
-          aggregates: { team: { releases: { 2: team } } },
+    ).toThrow();
+    const spec = server.makeSystemSpec({ system });
+    expect(
+      spec.aggregates.team?.actorVersions.directoryPublisher?.[1]?.exposedModels
+        ?.invitation?.attributes,
+    ).toEqual(['email']);
+    expect(
+      spec.services.users?.modelVersions.invitation?.[1]?.attributes,
+    ).toEqual(['email']);
+  });
+
+  it('rejects a contract requiring an omitted field', () => {
+    const readNote = sdk.makeContract({
+      definition: sdk.defineServiceContract('readNote'),
+      version: 1,
+      payload: {},
+      models: { invitation: { model: invitation, fields: ['note'] } },
+      operations: { write: profile.operations.create },
+      program: ({ operations }) =>
+        operations.write({
+          resourceId: 'pro_read-note',
+          attributes: { username: 'fixture', organizationId: 'red' },
         }),
-      ).toThrow(
-        'Actor publisher must expose the exact Aggregate model invitation',
-      );
-    },
-  );
+    });
+    const consumer = server.makeService({
+      definition: usersService,
+      version: 1,
+      models: { profile },
+      subscriptions: {
+        directoryPublisher: {
+          aggregate,
+          version: 2,
+          actor: limitedPublisher,
+        },
+      },
+      contracts: { readNote },
+    });
+    const team = server.makeAggregate({
+      definition: aggregate,
+      version: 2,
+      models,
+      actors: { directoryPublisher: limitedPublisher },
+    });
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: team } } },
+        services: { users: { releases: { 1: consumer } } },
+      }),
+    ).toThrow('read field invitation.note is incompatible');
+  });
+
+  it('rejects a publisher substituting an ordinary model for its owned model', () => {
+    const substitute = sdk.makeModel({
+      definition,
+      version: 1,
+      attributes: invitation.attributes,
+      indexes: [],
+    });
+    const publisher = server.makeActor({
+      definition: publisherDefinition,
+      version: 1,
+      db,
+      subscribable: true,
+      exposedModels: { invitation: substitute },
+      selections: directoryPublisherV1.selections,
+    });
+    const team = server.makeAggregate({
+      definition: aggregate,
+      version: 2,
+      models,
+      actors: { directoryPublisher: publisher },
+    });
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: team } } },
+      }),
+    ).toThrow(
+      'Actor directoryPublisher must expose its canonical model invitation or a limited model',
+    );
+  });
 
   it('reuses the Aggregate declaration without changing its source constraints', () => {
     expect(users.models).toEqual({});
@@ -470,7 +559,7 @@ describe('Team invitation subscriptions', () => {
   });
 
   it.effect(
-    'isolates updates and retractions of equal invitation IDs in Users and Search',
+    'reads limited invitations and isolates changes to equal IDs by source',
     () =>
       Effect.gen(function* () {
         const save = sdk.makeContract({
@@ -502,7 +591,52 @@ describe('Team invitation subscriptions', () => {
           models,
           contracts: { save },
           actors: {
-            directoryPublisher: directoryPublisherV1,
+            directoryPublisher: limitedPublisher,
+          },
+        });
+        const readEmail = sdk.makeContract({
+          definition: sdk.defineServiceContract('readEmail'),
+          version: 1,
+          payload: {
+            aggregateId: sdk.primitives.text(),
+          },
+          models: {
+            invitation: { model: limitedInvitation, fields: ['email'] },
+          },
+          operations: { save: profile.operations.create },
+          program: Effect.fn('readEmail')(function* ({
+            db,
+            payload,
+            operations,
+          }) {
+            const row = yield* db.findFirst(limitedInvitation, {
+              where: sdk.whereSource(limitedInvitation, {
+                aggregateId: payload.aggregateId,
+                id: 'inv_offer',
+              }),
+            });
+            if (row) {
+              yield* operations.save({
+                resourceId: 'pro_reader',
+                attributes: {
+                  organizationId: payload.aggregateId,
+                  username: row.email,
+                },
+              });
+            }
+          }),
+        });
+        const users = server.makeService({
+          definition: usersService,
+          version: 1,
+          models: { profile },
+          contracts: { readEmail },
+          subscriptions: {
+            directoryPublisher: {
+              aggregate,
+              version: 2,
+              actor: limitedPublisher,
+            },
           },
         });
         const search = server.makeService({
@@ -513,7 +647,7 @@ describe('Team invitation subscriptions', () => {
             directoryPublisher: {
               aggregate,
               version: 2,
-              actor: directoryPublisherV1,
+              actor: limitedPublisher,
             },
           },
         });
@@ -527,7 +661,7 @@ describe('Team invitation subscriptions', () => {
         });
         const harness = yield* makeSystemHarness({ system });
         const usersDb = sdk.makeQueryDbVersion(users);
-        const query = usersDb.findMany(invitation);
+        const query = usersDb.findMany(limitedInvitation);
         const invitationId = 'inv_offer';
         const blue = 'red:blue';
         const blueOffer = {
@@ -539,17 +673,30 @@ describe('Team invitation subscriptions', () => {
           ['cmd_hidden', 'red', false, 'alice@example.org'],
           ['cmd_enter', 'red', true, 'alice@example.org'],
           ['cmd_update', 'red', true, 'bob@example.org'],
+          [
+            'cmd_private_edit',
+            'red',
+            true,
+            'bob@example.org',
+            'private change',
+          ],
           ['cmd_leave', 'red', false, 'bob@example.org'],
           ['cmd_enter_again', 'red', true, 'bob@example.org'],
         ] as const;
-        for (const [id, aggregateId, visible, email] of rows) {
+        for (const [
+          id,
+          aggregateId,
+          visible,
+          email,
+          note = 'welcome',
+        ] of rows) {
           const saved = yield* harness.systemApi
             .getAggregateApi(team, aggregateId)
             .save({
               invitationId,
               visible,
               email,
-              note: 'welcome',
+              note,
             });
           expect(saved._tag, id).toBe('Success');
           yield* harness.flush();
@@ -564,6 +711,16 @@ describe('Team invitation subscriptions', () => {
             query,
           });
           expect(indexed, id).toEqual(offers);
+          for (const offer of offers) {
+            expect(Object.keys(offer.resource).sort()).toEqual([
+              'createdAt',
+              'email',
+              'id',
+              'modelName',
+              'updatedAt',
+              'version',
+            ]);
+          }
           if (aggregateId === blue || !visible) {
             expect(offers, id).toMatchObject([blueOffer]);
             continue;
@@ -576,8 +733,8 @@ describe('Team invitation subscriptions', () => {
           const red = yield* harness.systemApi.executeServiceQuery({
             serviceName: 'users',
             serviceVersion: 1,
-            query: usersDb.findFirst(invitation, {
-              where: sdk.whereSource(invitation, {
+            query: usersDb.findFirst(limitedInvitation, {
+              where: sdk.whereSource(limitedInvitation, {
                 aggregateId,
                 id: invitationId,
               }),
@@ -590,11 +747,21 @@ describe('Team invitation subscriptions', () => {
               modelName: 'invitation',
               version: 1,
               email,
-              note: 'welcome',
-              visible,
             },
           });
         }
+        expect(
+          yield* harness.systemApi.getServiceApi(users).readEmail({
+            aggregateId: 'red',
+          }),
+        ).toMatchObject({ _tag: 'Success' });
+        expect(
+          yield* harness.systemApi.executeServiceQuery({
+            serviceName: 'users',
+            serviceVersion: 1,
+            query: usersDb.findMany(profile),
+          }),
+        ).toMatchObject([{ id: 'pro_reader', username: 'bob@example.org' }]);
         yield* harness.systemApi.getAggregateApi(team, 'red').save({
           invitationId,
           visible: true,

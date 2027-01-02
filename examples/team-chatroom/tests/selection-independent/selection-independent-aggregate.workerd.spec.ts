@@ -189,13 +189,15 @@ it('Users → Acme: replays the same admitted update on both releases despite a 
   // Retry from Chain history, not the publisher. V1 keeps its original evaluation.
   await storage.resume();
   await Effect.runPromise(verify(1, 2));
-  expect(await storage.capture()).toMatchObject({
+  const replayed = await storage.capture();
+  expect(replayed).toMatchObject({
     rows: [
       { id: 'pro_alice', username: 'Alice' },
       { id: 'pro_bob', username: 'Bob' },
     ],
     head: [{ aggregateIndex: 2 }],
   });
+  expect(JSON.stringify(replayed.rows)).not.toContain('organizationId');
   expect(
     (await stalled.readEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject(healthyEvaluation);
@@ -316,7 +318,18 @@ it('Users → Organization: a cold consumer replays only the fixed readiness pre
     ...key,
     query: db.findMany(profile),
   });
-  expect(await Effect.runPromise(read)).toHaveLength(2);
+  const selected = await Effect.runPromise(read);
+  expect(selected).toHaveLength(2);
+  expect(JSON.stringify(selected)).not.toContain('organizationId');
+  const physical = await releaseStorage(
+    local,
+    'profile',
+    'aggregateVersionChainOutbox',
+  ).capture();
+  expect(physical.rows).toHaveLength(2);
+  for (const row of physical.rows) {
+    expect(row).not.toHaveProperty('organizationId');
+  }
   expect((await evaluated(3)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-committed-result-missing' },

@@ -250,8 +250,6 @@ export function checkActorSpec(
     ...mapValues(ownedModels, model => ({ [model.version]: model })),
   };
   const fields = new Set(addressFields);
-  const aggregatePublisher =
-    actor.subscribable && addressFields.includes('aggregateId');
   const background = isBackgroundActor(actor);
   if (background) fields.add('aggregateId');
   const identity = actor.authentication?.identity;
@@ -334,9 +332,6 @@ export function checkActorSpec(
       return 'Actor model is unavailable';
     }
     const exposed = exposedModels[name];
-    if (aggregatePublisher && exposed && !isEqual(exposed, model)) {
-      return 'A subscribable Actor must expose the exact Aggregate model';
-    }
     if (exposed && !validProjection(exposed, model)) {
       return 'Actor projection must retain its canonical model facts';
     }
