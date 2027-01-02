@@ -59,7 +59,7 @@ export const validateServiceSessionLock = Effect.fn(
     serviceSessionLock,
   );
 
-  if (!actor.session || !actor.authentication || !actor.claimsSchema) {
+  if (!actor.exposedModels || !actor.authentication || !actor.claimsSchema) {
     return yield* makeZerospinError('service-session-lock-unsupported');
   }
   // 2 — Every selected contract needs its exact read and mutation models.

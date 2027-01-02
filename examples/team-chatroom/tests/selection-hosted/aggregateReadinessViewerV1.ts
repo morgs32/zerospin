@@ -16,7 +16,6 @@ export const aggregateReadinessViewerV1 = makeActor({
   version: 1,
   db,
   exposedModels: { profile },
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({

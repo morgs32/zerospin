@@ -29,6 +29,8 @@ import * as Schema from 'effect/Schema';
 import {
   selectionBindingColumns,
   selectionBindingShape,
+  selectionGraphColumns,
+  selectionGraphWhere,
   subscriptionWhere,
   type ISelectionStreamWhere,
 } from './selectionBindingColumns.js';
@@ -41,13 +43,15 @@ export const selectionDbConfig = makeDbConfig({
         selectionId: primitives.integer({ primaryKey: true }),
         actorName: primitives.text(),
         actorVersion: primitives.integer(),
+        aggregateName: primitives.text(),
         aggregateId: primitives.text(),
+        serviceName: primitives.text(),
         tip: primitives.integer(),
       },
       indexes: [
         {
           name: 'selection_identity',
-          columns: ['actorName', 'actorVersion', 'aggregateId'],
+          columns: [...selectionGraphColumns],
           unique: true,
         },
       ],
@@ -308,20 +312,15 @@ function* enrollSelection(
     return undefined;
   }
 
-  const { actorName, actorVersion, aggregateId } = binding;
-  // The source VersionRepo fixes the System and release. SQLite
-  // assigns local integer keys so pending changes can share a compact index.
+  const { actorName, actorVersion, aggregateName, aggregateId, serviceName } =
+    binding;
+  // The VersionRepo fixes the publisher's release and instance. Keep graphs
+  // separate by subscribing owner and share them across its release versions.
   const selection =
     tx
       .select()
       .from(selections)
-      .where(
-        and(
-          eq(selections.actorName, actorName),
-          eq(selections.actorVersion, actorVersion),
-          eq(selections.aggregateId, aggregateId),
-        ),
-      )
+      .where(selectionGraphWhere(selections, binding))
       .get() ??
     tx
       .insert(selections)
@@ -329,7 +328,9 @@ function* enrollSelection(
         selectionId: sql`NULL`,
         actorName,
         actorVersion,
+        aggregateName,
         aggregateId,
+        serviceName,
         tip: 0,
       })
       .returning()
@@ -428,6 +429,7 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
     .where(
       and(
         streamWhere(subscriptions, binding),
+        selectionGraphWhere(selections, subscriptions),
         isNull(subscriptions.stopSourceIndex),
       ),
     )

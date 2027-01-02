@@ -16,7 +16,6 @@ export const accountMemberV1 = makeActor({
   db,
   authentication,
   exposedModels: { repository: repositoryV1 },
-  session: {},
   contracts: {
     transfer: aggregateTransferV1,
     transferOwnership: aggregateTransferOwnershipV1,

@@ -127,14 +127,25 @@ async function startActor(actorName: 'operator' | 'auditor') {
   webSocket.accept();
   sockets.push(webSocket);
   const repo = actorFor(actorName);
-  await runDurableObjectAlarm(repo);
   await expect
-    .poll(async () => (await repo.getInitializationStatus()).result)
-    .toMatchObject({ success: { status: 'ready' } });
-  await runDurableObjectAlarm(repo);
-  await expect
-    .poll(cursors)
-    .toEqual(expect.arrayContaining([expect.objectContaining({ actorName })]));
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(repo);
+        return cursors();
+      },
+      { timeout: 8000 },
+    )
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actorName,
+          identityKey: JSON.stringify(actor.identity),
+        }),
+      ]),
+    );
+  expect((await repo.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'ready' },
+  });
   return repo;
 }
 

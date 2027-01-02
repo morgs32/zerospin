@@ -19,5 +19,4 @@ export const authorV1 = makeActor({
   },
   contracts: { recordAuthor: recordAuthorV1 },
   exposedModels: {},
-  session: {},
 });

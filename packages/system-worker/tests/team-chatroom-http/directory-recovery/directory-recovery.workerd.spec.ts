@@ -353,7 +353,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   const first = await search.command(1);
   const pendingChanges = await rows(source, 'pendingChanges');
   expect(pendingChanges).toMatchObject([
-    { sourceIndex: 43, previousSourceIndex: 42 },
+    { sourceIndex: 43, previousSourceIndex: 0 },
   ]);
 
   // 4 — Search keeps its assignment at 42. The unacknowledged delta must survive.

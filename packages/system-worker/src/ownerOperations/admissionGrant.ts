@@ -51,10 +51,10 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         actor?.version === actorVersion &&
         actor.name === command.actorName &&
         actor.authentication !== undefined &&
-        (command.origin !== 'session' || actor.session !== undefined)
+        (command.origin !== 'session' || actor.exposedModels !== undefined)
       ) {
         if (command.origin === 'initialization') {
-          const initializer = actor.session?.initialize;
+          const initializer = actor.initialize;
           if (
             initializer?.commandName === command.commandName &&
             release.contracts[command.commandName] ===

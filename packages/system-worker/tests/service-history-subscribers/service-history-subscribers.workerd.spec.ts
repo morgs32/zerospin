@@ -181,14 +181,15 @@ async function startActor(key: typeof actorKey) {
   if (!socket) expect.fail('Expected a Service Session socket');
   socket.accept();
   sockets.push(socket);
-  await runDurableObjectAlarm(actor);
-  await vi.waitUntil(async () => {
-    const { result } = await actor.getInitializationStatus();
-    return result._tag === 'Success' && result.success.status === 'ready';
-  });
-  await runDurableObjectAlarm(actor);
+  const history = historyFor(key.serviceVersion);
   await expect
-    .poll(() => subscribers(historyFor(key.serviceVersion)))
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(actor);
+        return subscribers(history);
+      },
+      { timeout: 8000 },
+    )
     .toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -197,6 +198,9 @@ async function startActor(key: typeof actorKey) {
         }),
       ]),
     );
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'ready' },
+  });
   return actor;
 }
 

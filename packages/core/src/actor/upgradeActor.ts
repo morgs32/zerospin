@@ -24,8 +24,10 @@ import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IAuthentication } from '../identity/types.ts';
 import { isModel } from '../models/make/makeModel.ts';
 import {
+  isProjectionDescription,
   makeQueryDbVersion,
   type IAnyQueryDbVersion,
+  type IProjectionDescription,
   type IQueryDbVersion,
   type IQuerySelections,
   type IValidQuerySelections,
@@ -67,7 +69,7 @@ type IUpgradeOwnerModels<
 >;
 type IUpdatedDb<
   ACTOR extends IActor,
-  M extends IPatch<IAnyModels>,
+  M extends IPatch<IAnyModels> | null,
 > = keyof M extends never
   ? ACTOR['db']
   : IQueryDbVersion<
@@ -170,7 +172,7 @@ type IRequiredPolicyChanges<
       ? { authorize: unknown }
       : unknown) &
       ('initialize' extends ACTOR['__authoredPolicies']
-        ? { session: null | { initialize: unknown } }
+        ? { initialize: null | object }
         : unknown) &
       (keyof ACTOR['guards'] extends never
         ? unknown
@@ -179,7 +181,7 @@ type IRequiredPolicyChanges<
 type IActorUpgradeChanges<
   ACTOR extends IActor,
   VERSION extends number,
-  MODELS extends IPatch<IAnyModels>,
+  MODELS extends IPatch<IAnyModels> | null,
   DB extends IAnyQueryDbVersion,
   SELECTIONS extends IPatch<IQuerySelections>,
   CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>>,
@@ -202,7 +204,7 @@ type IActorUpgradeChanges<
       ? true
       : never;
     db?: DB;
-    membership?: (keyof IUpgradeOwnerModels<ACTOR, DB, OWNED> & string) | null;
+    identities?: IProjectionDescription | null;
     selections?: SELECTIONS &
       IExistingRemovals<ACTOR['selections'], SELECTIONS>;
     contracts?: CONTRACTS &
@@ -225,14 +227,15 @@ type IActorUpgradeChanges<
       IDENTITY
     >;
     accessSchema?: ACCESS;
-    exposedModels?: MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
-    session?: null | {
-      initialize?: IInitialization<
-        ACTOR['kind'],
-        IUpgradeOwnerModels<ACTOR, DB, OWNED>,
-        IDENTITY
-      >;
-    };
+    exposedModels?: MODELS &
+      (MODELS extends null
+        ? unknown
+        : IExistingRemovals<IExposed<ACTOR>, NonNullable<MODELS>>);
+    initialize?: null | IInitialization<
+      ACTOR['kind'],
+      IUpgradeOwnerModels<ACTOR, DB, OWNED>,
+      IDENTITY
+    >;
     guards?: GUARDS &
       Record<
         Exclude<
@@ -267,8 +270,8 @@ type IActorUpgradeChanges<
         accessSchema?: never;
         authorize?: never;
         aggregateApis?: never;
-        session?: never;
-        membership?: never;
+        initialize?: never;
+        identities?: never;
         contracts?: never;
         guards?: never;
       }) &
@@ -285,7 +288,7 @@ type IActorUpgradeChanges<
 type IUpgradedActor<
   ACTOR extends IActor,
   VERSION extends number,
-  MODELS extends IPatch<IAnyModels>,
+  MODELS extends IPatch<IAnyModels> | null,
   DB extends IAnyQueryDbVersion,
   SELECTIONS extends IPatch<IQuerySelections>,
   CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>>,
@@ -302,12 +305,12 @@ type IUpgradedActor<
   ACTOR['name'],
   VERSION,
   DB,
-  CHANGES extends { session: null }
+  MODELS extends null
     ? undefined
     : ACTOR extends { exposedModels: IAnyModels }
-      ? IPatched<IExposed<ACTOR>, MODELS>
-      : CHANGES extends { session: object }
-        ? IPatched<{}, MODELS>
+      ? IPatched<IExposed<ACTOR>, NonNullable<MODELS>>
+      : CHANGES extends { exposedModels: object }
+        ? IPatched<{}, NonNullable<MODELS>>
         : undefined,
   IPatched<ACTOR['selections'], SELECTIONS>,
   IPatched<ACTOR['contracts'], CONTRACTS>,
@@ -326,12 +329,10 @@ type IUpgradedActor<
     : NonNullable<ACTOR['aggregateApis']>,
   | Exclude<
       NonNullable<ACTOR['__authoredPolicies']>,
-      CHANGES extends { session: null } ? 'initialize' : never
+      CHANGES extends { initialize: null } ? 'initialize' : never
     >
   | (CHANGES extends { authorize: unknown } ? 'authorize' : never)
-  | (CHANGES extends { session: { initialize: unknown } }
-      ? 'initialize'
-      : never),
+  | (CHANGES extends { initialize: object } ? 'initialize' : never),
   CHANGES extends { subscribable: true } ? true : ACTOR['subscribable'],
   CHANGES extends { ownedModels: IAnyModels }
     ? OWNED
@@ -341,7 +342,7 @@ type IUpgradedActor<
 export function upgradeActor<
   const ACTOR extends IActor,
   const VERSION extends number = Sum<ACTOR['version'], 1>,
-  const MODELS extends IPatch<IAnyModels> = {},
+  const MODELS extends IPatch<IAnyModels> | null = {},
   const DB extends IAnyQueryDbVersion = IUpdatedDb<ACTOR, MODELS>,
   const SELECTIONS extends IPatch<IQuerySelections> = {},
   const CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>> = {},
@@ -426,7 +427,7 @@ export function upgradeActor<
 export function upgradeActor<
   const ACTOR extends IActor,
   const VERSION extends number = Sum<ACTOR['version'], 1>,
-  const MODELS extends IPatch<IAnyModels> = {},
+  const MODELS extends IPatch<IAnyModels> | null = {},
   const DB extends IAnyQueryDbVersion = IUpdatedDb<ACTOR, MODELS>,
   const SELECTIONS extends IPatch<IQuerySelections> = {},
   const CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>> = {},
@@ -498,15 +499,15 @@ const ActorChangesSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
   subscribable: Schema.optionalKey(Schema.Literal(true)),
   db: Schema.optionalKey(Schema.Unknown),
-  membership: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
-  exposedModels: Schema.optionalKey(
-    Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
+  identities: Schema.optionalKey(
+    Schema.NullOr(Schema.declare(isProjectionDescription)),
   ),
-  session: Schema.optionalKey(
+  exposedModels: Schema.optionalKey(
     Schema.NullOr(
-      Schema.Struct({ initialize: Schema.optionalKey(Schema.Unknown) }),
+      Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
     ),
   ),
+  initialize: Schema.optionalKey(Schema.Unknown),
   up: Schema.optionalKey(ActorAdapters),
   down: Schema.optionalKey(ActorAdapters),
   authentication: Schema.optionalKey(Schema.Unknown),
@@ -529,8 +530,8 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   const {
     version = actor.version + 1,
     exposedModels,
-    session,
-    membership = actor.membership,
+    initialize,
+    identities = actor.identities,
     selections,
     contracts,
     guards,
@@ -542,14 +543,11 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   })(changes);
   if (
     !actor.authentication &&
-    (up || down || session !== undefined || 'authentication' in fields)
+    (up || down || initialize !== undefined || 'authentication' in fields)
   ) {
     throw new Error(
       'Only an authenticated Actor can update its identity or Session',
     );
-  }
-  if (session === null && exposedModels) {
-    throw new Error('Cannot change exposed models while removing a Session');
   }
   if (
     actor.authentication &&
@@ -576,17 +574,13 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     });
     db = makeQueryDbVersion({ models: queryModels });
   }
-  const nextSession =
-    session === null
-      ? undefined
-      : session === undefined
-        ? actor.session
-        : { ...actor.session, ...session };
+  const nextInitializer =
+    initialize === undefined ? actor.initialize : initialize;
   const updated = {
     version,
     db,
     ...(actor.subscribable ? { subscribable: true } : {}),
-    ...(membership ? { membership } : {}),
+    ...(identities ? { identities } : {}),
     ...(actor.authentication
       ? { authentication: actor.authentication, authorize: actor.authorize }
       : {}),
@@ -594,12 +588,13 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
       ? { aggregateApis: actor.aggregateApis }
       : {}),
     ...(actor.accessSchema ? { accessSchema: actor.accessSchema } : {}),
-    ...(session !== null &&
-    (actor.exposedModels || exposedModels || nextSession)
+    ...(exposedModels !== null && (actor.exposedModels || exposedModels)
       ? { exposedModels: patchRecord(actor.exposedModels ?? {}, exposedModels) }
       : {}),
-    ...(nextSession ? { session: nextSession } : {}),
-    ...(actor.ownerWide ? { ownerWide: actor.ownerWide } : {}),
+    ...(nextInitializer === null || nextInitializer === undefined
+      ? {}
+      : { initialize: nextInitializer }),
+
     ...(actor.scheduledContracts
       ? { scheduledContracts: actor.scheduledContracts }
       : {}),

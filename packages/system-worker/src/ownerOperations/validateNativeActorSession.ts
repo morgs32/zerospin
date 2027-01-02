@@ -48,7 +48,7 @@ export const resolveAggregateSessionModels = Effect.fn(
     sessionName: aggregateSessionLock.sessionName,
     aggregateSessionLock,
   });
-  if (!actor.claimsSchema || !actor.session) {
+  if (!actor.claimsSchema || !actor.exposedModels) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
   const claims = yield* decodeClaims(admission.claims, actor.claimsSchema);
@@ -79,7 +79,7 @@ export const validateNativeServiceActorSession = Effect.fn(
     sessionName: serviceSessionLock.sessionName,
     serviceSessionLock,
   });
-  if (!actor.claimsSchema || !actor.session) {
+  if (!actor.claimsSchema || !actor.exposedModels) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
   yield* decodeClaims(admission.claims, actor.claimsSchema);

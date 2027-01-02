@@ -116,21 +116,21 @@ const dispatcherV1 = serviceRelease(
   'dispatcherV1',
 );
 
-const shoppingActivationUser = aggregateRelease(
+const shoppingDiscoveryUser = aggregateRelease(
   'user',
   1,
   'userV1.ts',
   'userV1',
 );
-const shoppingActivationMarketplace = serviceRelease(
+const shoppingDiscoveryMarketplace = serviceRelease(
   'marketplace',
   1,
   'marketplaceV1.ts',
   'marketplaceV1',
 );
-const shoppingActivationReleases = [
-  shoppingActivationUser,
-  shoppingActivationMarketplace,
+const shoppingDiscoveryReleases = [
+  shoppingDiscoveryUser,
+  shoppingDiscoveryMarketplace,
 ];
 
 const nativeAccount = aggregateRelease(
@@ -404,6 +404,13 @@ const fixturePlacements: Readonly<
     ],
     runner: 'system',
   },
+  'member-activation-owner': {
+    releases: [
+      ...teamHttpReleases,
+      aggregateRelease('team', 3, './teamV3.ts', 'teamV3'),
+    ],
+    runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
   'invitation-retirement': {
     releases: teamHttpReleases,
     runner: 'system',
@@ -675,13 +682,13 @@ const fixturePlacements: Readonly<
     releases: replayReleases,
     runner: replayParallelRelease.release,
   },
-  'shopping-owner-wide-activation': {
-    releases: shoppingActivationReleases,
+  'shopping-actor-discovery': {
+    releases: shoppingDiscoveryReleases,
     runner: 'system',
   },
-  'shopping-owner-wide-activation-service': {
-    releases: shoppingActivationReleases,
-    runner: shoppingActivationMarketplace.release,
+  'shopping-actor-discovery-service': {
+    releases: shoppingDiscoveryReleases,
+    runner: shoppingDiscoveryMarketplace.release,
   },
   'service-replay-lifecycle': {
     releases: serviceReplayLifecycleReleases,
@@ -931,9 +938,8 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'aggregate-time-v5',
       'aggregate-time-v6',
     ],
-    'shopping-owner-wide-activation': [
-      'shopping-owner-wide-activation-service',
-    ],
+    'member-activation': ['member-activation-owner'],
+    'shopping-actor-discovery': ['shopping-actor-discovery-service'],
     'native-system-api': [
       'native-system-api-colocated',
       'native-system-api-aggregate',
@@ -1161,7 +1167,9 @@ async function makeFixturePlacement(
     project === 'service-replay-lifecycle' ? (olderSpec ?? spec) : spec;
   const snapshot = JSON.stringify({ spec: servingSpec, ownerReleases });
   const fileSessions =
-    project === 'team-chatroom-http' || project === 'member-activation'
+    project === 'team-chatroom-http' ||
+    project === 'member-activation' ||
+    project === 'member-activation-owner'
       ? makeClerkTestSessions()
       : undefined;
   const teamFiles =
@@ -1738,6 +1746,14 @@ async function makeFixturePlacement(
   const owner = owners.find(owner => owner.name === runnerWorker);
   if (owner === undefined) throw new Error('Missing instrumented release.');
   const options = ownerOptions(owner);
+  if (project === 'member-activation-owner') {
+    Object.assign(options.serviceBindings, {
+      TEAM_DISCOVERY_SYSTEM: systemName,
+    });
+    Object.assign(options.bindings, {
+      TEST_CLERK_SESSIONS: fileSessions?.sessions,
+    });
+  }
   if (project === 'team-chatroom-recovery') {
     // Restore the same Aggregate key in fresh SQLite storage without clearing the original.
     Object.assign(options.durableObjects, {

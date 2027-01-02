@@ -19,7 +19,6 @@ export const organizationMemberV1 = server.makeActor({
   version: 1,
   authentication,
   db,
-  session: {},
   exposedModels: { message: messageV1, profile },
   selections: {
     message: db.findMany(messageV1),

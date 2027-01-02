@@ -13,7 +13,7 @@ import {
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { and, asc, desc, eq, gt, lte } from 'drizzle-orm';
+import { asc, desc, eq, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -34,12 +34,8 @@ import {
   decodeSubscriberIdentity,
   encodeSubscriberIdentity,
 } from '../projection/actorProjection.js';
-import { withdrawActorSubscription } from '../projection/withdrawActorSubscription.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
-import type {
-  ActorSubscriptionIdentity,
-  ImportedActorEnrollment,
-} from '../resourceBranch/ImportedActorEnrollment.js';
+import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -116,7 +112,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('service-version-unsupported');
       }
       const actor = serviceRelease.actors[actorName];
-      if (!actor?.session && !actor?.ownerWide && !actor?.membership) {
+      if (!actor?.authentication) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.serviceName}@${this.key.serviceVersion}`,
@@ -205,20 +201,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  async withdrawActorSubscription(
-    input: typeof ActorSubscriptionIdentity.Type,
-  ) {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      withdrawActorSubscription({
-        input,
-        resolveActor: name => this.#resolveFanoutActor(name),
-        activate: this.activate,
-        db: () => this.db,
-        table: () => this.schema.actorVersionRepoFanoutSubscribers,
-      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

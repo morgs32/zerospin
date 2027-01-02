@@ -67,7 +67,7 @@ export function validateReleaseContractGrants(
       canSchedule,
     );
     validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
-    const initializer = actor.session?.initialize?.command;
+    const initializer = actor.initialize?.command;
     if (initializer) {
       validate(
         { [initializer.commandName]: initializer },

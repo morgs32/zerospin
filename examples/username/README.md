@@ -1,7 +1,7 @@
 # Username example
 
 Each `user` aggregate stores a single row, `usr_user`. On a hosted release,
-`userActorV1.session.initialize` reads that row and returns the payload for `createUser` when it is
+`userActorV1.initialize` reads that row and returns the payload for `createUser` when it is
 missing. The hosted session exposes `updateUsername`. The connected avatar Actor verifies an expiring signed Storybook credential for the demo user and checks the requested Aggregate address.
 
 ## Storybook

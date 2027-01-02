@@ -56,7 +56,6 @@ const holder = makeActor({
   db: makeQueryDbVersion({ models: { agentReservation } }),
   authentication: viewerV1.authentication,
   exposedModels: {},
-  session: {},
   selections: {},
   contracts: {},
   aggregateApis: { directory: organization },

@@ -17,7 +17,6 @@ export const operatorV1 = makeActor({
   version: 1,
   db: reservationQueries,
   exposedModels: { reservation },
-  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('operator') }),

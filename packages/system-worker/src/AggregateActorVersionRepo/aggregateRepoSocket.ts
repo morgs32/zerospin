@@ -76,6 +76,7 @@ export function aggregateRepoSocket(props: {
   ctx: DurableObjectState;
   key: IAggregateActorVersionKey;
   activate: () => Promise<void>;
+  ensureActor: () => Effect.Effect<void>;
   head: () => IAggregateCheckpoint | null;
   status: () => IActorInitializationStatus;
   recovery: IRecoveryRegistry<System>;
@@ -96,13 +97,6 @@ export function aggregateRepoSocket(props: {
     socket.deserializeAttachment();
   const admissionFor = (state: IAttachment) =>
     kv.get<IAggregateActorSessionAdmission>(attachmentKey + state.generation);
-  const active = () =>
-    ctx
-      .getWebSockets()
-      .some(
-        socket =>
-          socket.readyState === WebSocket.OPEN && attached(socket) !== null,
-      );
   const send = (socket: WebSocket, message: IAggregateSocketServerMessage) =>
     socket.send(encode(message));
 
@@ -369,6 +363,8 @@ export function aggregateRepoSocket(props: {
         Effect.gen(function* () {
           yield* requireSessionAccess({ ...key, claims: admission.claims });
           yield* Effect.promise(props.activate);
+          yield* requireUnexpired(admission.claims);
+          yield* props.ensureActor();
           const state: IAttachment = {
             generation: crypto.randomUUID(),
             nodeId: null,
@@ -628,7 +624,6 @@ export function aggregateRepoSocket(props: {
   }
 
   return {
-    active,
     discardDetachedAdmissions,
     publish,
     fetch: (request: Request) => runWorkerPromise(fetch(request)),

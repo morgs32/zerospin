@@ -14,7 +14,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import { runEvaluatedCommandHook } from '../../projection/runEvaluatedCommandHook.js';
+import { evaluateActorAtPosition } from '../../projection/evaluateActorAtPosition.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import { recordSelectionChanges } from '../recordSelectionChanges.js';
 import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';
@@ -97,7 +97,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
-    const observation = yield* runEvaluatedCommandHook({
+    const observation = yield* evaluateActorAtPosition({
       tx,
       release: aggregateRelease,
       actor,
@@ -111,7 +111,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       dispositionChainHash: nextDispositionChainHash,
     };
 
-    selectionDenied = observation._tag === 'ActorAccessDenied';
+    selectionDenied = observation?._tag === 'ActorAccessDenied';
   }
 
   // A retry has no new range. An empty net delta still advances the head.

@@ -45,11 +45,9 @@ const moderator = makeActor({
   version: 1,
   db: viewerV1.db,
   exposedModels: {},
-  session: {
-    initialize: {
-      command: changeAggregateReservationV1,
-      payload: initialize,
-    },
+  initialize: {
+    command: changeAggregateReservationV1,
+    payload: initialize,
   },
   selections: {},
   contracts: {},

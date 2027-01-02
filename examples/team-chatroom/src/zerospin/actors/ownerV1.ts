@@ -15,7 +15,6 @@ export const ownerV1 = makeActor({
   authentication,
   db,
   exposedModels: models,
-  session: {},
   contracts: {},
   authorize: ({ aggregateId, identity }) =>
     aggregateId === identity.userId

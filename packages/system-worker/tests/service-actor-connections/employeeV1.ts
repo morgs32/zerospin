@@ -56,6 +56,5 @@ export const employeeV1 = makeActor({
     }),
   },
   exposedModels: { reservation: employeeReservationV1 },
-  session: {},
   contracts: { reviewProbeObservation },
 });

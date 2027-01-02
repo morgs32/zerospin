@@ -20,19 +20,25 @@ export const moderatorIdentity = makeIdentity({
 
 Using `chatIdentity.userId` for the contract’s `senderUserId` binds that payload key to the verified user on both Actors. Two independently created text fields cannot establish this binding. Each protected field needs exactly one source, even after an upgrade.
 
-Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-only Actor. For a browser Session, declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
+Keep canonical models in `db`. Declare `exposedModels` on the authenticated Actor to make its models available to a browser Session. A direct-only Actor can omit `exposedModels`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
-## Activate an Actor from membership
+## Discover Actor identities
 
-Set `membership` to the name of a model owned by the Actor's Aggregate or Service release. Include the model in the Actor's `db`. Each row supplies every declared identity field from a required, same-named column. For example, Team Chatroom's Member Actor uses `membership: 'membership'` to activate each `userId` as soon as that Team grants membership, including members who have never signed in.
+Set `identities` to a query on the Actor's local owner database. Each result
+supplies the Actor's complete authenticated identity from same-named fields.
+Use structured `findMany` options so the VersionRepo can track every model
+the query reads, including relations used in filters.
+For example, Team Chatroom uses `db.findMany(membershipV1)` to discover a
+Member by `userId` as soon as that Team grants membership.
 
-The owner commits membership transitions with its model changes and passes them in order to the Actor's projection. Each full identity in each owner release has one evaluation feed. Aggregate Session sockets are owned by the Actor VersionRepo and contribute demand directly. For a Service Session, the Actor Chain registers each socket with the Actor VersionRepo and retains the connection lock until the VersionRepo acknowledges withdrawal. After the Actor processes the membership withdrawal and the last connection releases its demand, the Actor keeps its committed checkpoint for reactivation. A Node-less snapshot creates no ongoing demand. Access to an Actor's protected operations still requires a verified identity and the current authorization policy.
-
-## Activate an owner-wide Actor
-
-Declare `ownerWide` with an `identityShape` from `makeIdentity` and its exact `identity`. The Aggregate or Service release can start this Actor when its VersionRepo opens, before anyone signs in. An Aggregate instance’s address is separate from the identity. Every instance gets its own Actor and checkpoint, even when the declared identity values match.
-
-An owner-wide Actor needs no Session or selection model. Its activation does not grant credentials, a Session, command execution, or consumer subscription access. This activation follows the owner’s ordered evaluation feed and runs any declared activity hook.
+The VersionRepo runs the query at initialization and when an evaluation changes
+a model the query reads. It records first discoveries with the owner changes
+that produced them so a restart can finish enrollment even if the identity
+has since disappeared from the query. Each identity has one ordered VersionChain
+feed for the lifetime of its release. An open Session can establish the Actor
+when it wasn't discovered proactively. Closing the last socket or losing a
+membership keeps the feed and its checkpoint. A snapshot read alone does
+not enroll an Actor. Access requires separate verification and authorization.
 
 ## Schedule a command from an evaluation
 
@@ -69,7 +75,7 @@ We recommend the `*Publisher` suffix for Aggregate and Service Actors that publi
 
 Set `subscribable: true` on the Aggregate or Service Actor to [publish its selection](/reference/sdk#actor-subscriptions). The consumer pins the exact source release and Actor in the same System. A publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
 
-An Aggregate publisher shares its selection from every instance with any subscribing Service. Either publisher family can use `makeLimitedModel` in `exposedModels` to share only the fields subscribers need.
+An Aggregate publisher selects rows in each of its own instances and can use `sql.placeholder('serviceName')` to select different rows for each verified subscribing Service. Either publisher family can use `makeLimitedModel` in `exposedModels` to share only the fields subscribers need.
 
 [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) separates three decisions.
 
@@ -77,7 +83,7 @@ An Aggregate publisher shares its selection from every instance with any subscri
 2. The authenticated `account@1` Actor on Users selects invitations addressed to the user, invitations they answered and pending offers matching one of their verified email addresses. The inbox reads this selection.
 3. The [Team invitee Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/inviteeV1.ts) binds `userId` from verified identity. Its Session exposes no Team models. For pending email invitations, `authorize` checks Clerk and records only matching invitation IDs as private access facts. Both response guards require a pending, unexpired invitation addressed to this user ID or included in those verified IDs. If the lookup fails, the guard asks email invitees to retry and still allows matching user IDs. A stale inbox entry cannot grant membership.
 
-In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service publisher’s selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
+In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service publisher’s selection can bind `sql.placeholder('aggregateName')` and `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
 
 ## Authenticate credentials on the server
 
@@ -276,9 +282,12 @@ An Aggregate or Service Actor can declare `onEvaluatedCommand` to maintain its
 own activity. Its VersionRepo applies each recorded owner evaluation before
 running the Actor's local `authorize` policy against the owner rows at that
 position. This policy must run synchronously and use the verified identity,
-local reads and the evaluation time. An owner-wide Actor observes its own owner
-under the declared identity. A membership activation does not authorize the
-observer.
+local reads and the evaluation time. Discovery creates the Actor independently
+of authorization. For Actors with local position policies, denial preserves
+Actor-owned rows and advances the evaluation checkpoint. An unavailable required
+local read leaves the evaluation pending. Request-only policies can use
+services such as Clerk and pinned Aggregate APIs. Zerospin checks those policies
+on protected requests and delivery using the current provider state.
 
 The hook receives `command`, `identity`, private `access`, a scoped read
 `db` and the declared `operations`. The command includes failed outcomes and
@@ -372,17 +381,17 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 
 Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and the owner release may grant the same ordinary command. The Actor binds protected payload fields from verified identity. System callers supply every payload field. External implementations belong in the owner’s `external` map.
 
-Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity. Aggregate Actors and Service publishers can also use `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
+Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the verified identity. An authenticated Aggregate Actor can also use its owning `aggregateId`. An Aggregate publisher uses `serviceName` from the subscription binding. A Service publisher uses `aggregateName` and `aggregateId` from that binding. The query for a public model may depend on a private relation. That relation stays private.
 
 A Session can choose any subset of active grants, including none. Each chosen command must be able to read its declared fields and mutate its exact models within the selected public models. For example, a Session can select `sendMessage` while `reportAbuse` writes a private report and remains direct-only. Registration and Session locks carry exact versions and the protected field mapping.
 
-Use `upgradeActor` to patch `exposedModels`, `contracts`, `selections` and `guards` by key. A `null` contract entry withdraws the Actor's grant on adopting releases. The Actor keeps its historical grant, guard, identity bindings and selections for replay. Use `exposedModels: { membership: null }` to hide a model while retaining its canonical query database entry and selection. A Session with no active grants is read-only. Use `session: null` to remove the Session and its exposed models. The owning release can [end command support](/handbook/versioning-and-deployment#withdraw-an-actor-grant) explicitly and remove the Actor once none of its historical grants are needed.
+Use `upgradeActor` to patch `exposedModels`, `contracts`, `selections` and `guards` by key. A `null` contract entry withdraws the Actor's grant on adopting releases. The Actor keeps its historical grant, guard, identity bindings and selections for replay. Use `exposedModels: { membership: null }` to hide a model while retaining its canonical query database entry and selection. A Session with no active grants is read-only. Use `exposedModels: null` to withdraw all Session exposure and `initialize: null` to remove an inherited initializer. The owning release can [end command support](/handbook/versioning-and-deployment#withdraw-an-actor-grant) explicitly and remove the Actor once none of its historical grants are needed.
 
 Both families reuse an inherited capture as long as its original database models remain bound to the same declarations. An added model preserves compatible captures. Replacing a dependency requires a new selection from the chosen database. Changing closed-over values or query options after capture leaves the previous selection unchanged. `makeSystem` checks the complete composition before `makeSystemSpec` projects its portable metadata.
 
 ## Provision through an owner command during authorization
 
-Use `authorize` to check the verified identity against the declared database. Aggregate policies also receive the bound address. Declare one optional `session.initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`.
+Use `authorize` to check the verified identity against the declared database. Aggregate policies also receive the bound address. Declare one optional `initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`.
 
 After a fresh authorized open, the declaration grants that command on its exact owner release with origin `initialization` and the declaring Actor. It does not grant a direct or Session submission. The first connected snapshot includes at least the command's committed position within the authorized selection; the open need not wait for descendants. A failed initializer outcome refuses the open. Renewal does not initialize again, and reopening offline does not promise a fresh snapshot.
 

@@ -3,7 +3,6 @@ import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getA
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
 import { visibleModels } from '@zerospin/core/models/selectionModels';
-import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
 
@@ -25,15 +24,9 @@ export const resolveAggregateProjectionView = Effect.fn(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
-  if (actor.ownerWide || (actor.membership && !actor.session)) {
-    yield* validateActorIdentity({ actor, identity: key.identity });
-    return (_db: IDb) => Effect.succeed([]);
-  }
-  if (!actor.session || !actor.exposedModels) {
-    return yield* makeZerospinError('actor-capability-mismatch');
-  }
-  const { exposedModels } = actor;
   yield* validateActorIdentity({ actor, identity: key.identity });
+  if (!actor.exposedModels) return (_db: IDb) => Effect.succeed([]);
+  const { exposedModels } = actor;
   const projection = yield* bindProjection({ actor, identity: key.identity });
   return (db: IDb) =>
     readSelectedResources({

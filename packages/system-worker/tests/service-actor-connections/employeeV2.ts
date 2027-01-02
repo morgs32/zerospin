@@ -9,6 +9,6 @@ export const employeeV2 = upgradeActor({
   from: employeeV1,
   db: makeQueryDbVersion({ models: { reservation: reservationV1 } }),
   selections: { reservation: null, reservationNote: null },
-  session: null,
+  exposedModels: null,
   contracts: { reviewProbeObservation: null },
 });

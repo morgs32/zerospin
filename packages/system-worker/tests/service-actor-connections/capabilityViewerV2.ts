@@ -8,16 +8,14 @@ import { renewSelectedReservationV2 } from './renewSelectedReservationV2.ts';
 export const capabilityViewerV2 = upgradeActor({
   from: capabilityViewerV1,
   version: 2,
-  session: {
-    initialize: {
-      command: performReservationWorkV1,
-      payload: ({ identity }) =>
-        Effect.succeed({
-          reservationId: identity.userId,
-          expiresAt: 60000,
-          mode: 'success',
-        }),
-    },
+  initialize: {
+    command: performReservationWorkV1,
+    payload: ({ identity }) =>
+      Effect.succeed({
+        reservationId: identity.userId,
+        expiresAt: 60000,
+        mode: 'success',
+      }),
   },
   contracts: { renewSelectedReservation: renewSelectedReservationV2 },
 });

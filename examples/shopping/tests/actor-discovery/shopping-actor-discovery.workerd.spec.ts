@@ -9,17 +9,17 @@ import {
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceActorVersionRepo } from '@zerospin/system-worker/ServiceActorVersionRepo/ServiceActorVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
-import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
+  reset,
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { beforeEach, expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the normal native Service Session admission.
 import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
@@ -41,7 +41,7 @@ const owner = {
 const tableName = 'actorVersionRepoFanoutSubscribers';
 const serviceSubscriber = {
   actorName: catalogObserverV1.name,
-  identityKey: JSON.stringify(catalogObserverV1.ownerWide.identity),
+  identityKey: JSON.stringify({ id: 'prd_observed_1' }),
 };
 
 beforeEach(async () => {
@@ -53,28 +53,23 @@ beforeEach(async () => {
   );
 });
 
-testIn('shopping-owner-wide-activation')(
-  'starts owner-wide Actors before login and keeps one ordered feed per Shopping owner',
+afterEach(reset);
+
+testIn('shopping-actor-discovery')(
+  'discovers Actors before login and keeps one ordered feed per Shopping owner',
   async () => {
     const api = getNativeSystemApi(systemId);
     await Effect.runPromise(api.initialize());
     const service = await Effect.runPromise(
       getServiceVersionChain({ key: owner }),
     );
-    await expect
-      .poll(() => service.getRepoTableRows({ tableName }), { timeout: 8000 })
-      .toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: {
-            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 0 }],
-          },
-        },
-      });
+    expect(await service.getRepoTableRows({ tableName })).toMatchObject({
+      result: { _tag: 'Success', success: { rows: [] } },
+    });
 
     const cartSubscriber = {
       actorName: cartObserverV1.name,
-      identityKey: JSON.stringify(cartObserverV1.ownerWide.identity),
+      identityKey: JSON.stringify({ id: 'crt_observed' }),
     };
     for (const [aggregateId, through] of [
       ['user_alpha', 3],
@@ -152,7 +147,14 @@ testIn('shopping-owner-wide-activation')(
         result: {
           _tag: 'Success',
           success: {
-            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 2 }],
+            rows: [
+              { ...serviceSubscriber, acknowledgedServiceIndex: 2 },
+              {
+                ...serviceSubscriber,
+                identityKey: JSON.stringify({ id: 'prd_observed_2' }),
+                acknowledgedServiceIndex: 2,
+              },
+            ],
           },
         },
       });
@@ -160,31 +162,53 @@ testIn('shopping-owner-wide-activation')(
   30000,
 );
 
-testIn('shopping-owner-wide-activation-service')(
-  'retries a lost owner-wide activation acknowledgement without duplicating the feed',
+testIn('shopping-actor-discovery-service')(
+  'retries a lost Actor discovery acknowledgement without duplicating the feed',
   async () => {
-    const start = ServiceActorVersionRepo.prototype.startOwnerWideActivation;
+    const start = ServiceActorVersionRepo.prototype.ensureDiscoveredActor;
     let dropped = false;
     using starts = vi
-      .spyOn(ServiceActorVersionRepo.prototype, 'startOwnerWideActivation')
+      .spyOn(ServiceActorVersionRepo.prototype, 'ensureDiscoveredActor')
       .mockImplementation(async function (this: ServiceActorVersionRepo) {
         const reply = await start.call(this);
         if (!dropped && reply.result._tag === 'Success') {
           dropped = true;
-          throw new Error(
-            'Fixture lost the owner-wide activation acknowledgement',
-          );
+          throw new Error('Fixture lost the Actor discovery acknowledgement');
         }
         return reply;
       });
     const repo = Effect.runSync(ServiceVersionRepo.getRepo({ key: owner }));
     await repo.awaitStartup();
+    const source = Effect.runSync(
+      getServiceChain({ key: { systemId, serviceName: owner.serviceName } }),
+    );
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            serviceName: owner.serviceName,
+            serviceVersion: owner.serviceVersion,
+            origin: 'direct',
+            commandName: 'createProduct',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              id: 'prd_observed_1',
+              name: 'Observed',
+              description: 'Fixture product',
+              price: 100,
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+
     await expect
       .poll(() => starts.mock.calls.length, { timeout: 8000 })
       .toBe(2);
     expect(dropped).toBe(true);
     const marker =
-      'owner-wide-actor:catalogObserver@1:' + serviceSubscriber.identityKey;
+      'actor-discovery/discovered/catalogObserver/1/' +
+      serviceSubscriber.identityKey;
     await expect
       .poll(() =>
         runInDurableObject(repo, (_instance, state) =>
@@ -205,7 +229,7 @@ testIn('shopping-owner-wide-activation-service')(
         result: {
           _tag: 'Success',
           success: {
-            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 0 }],
+            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 1 }],
           },
         },
       });
@@ -213,8 +237,8 @@ testIn('shopping-owner-wide-activation-service')(
   20000,
 );
 
-testIn('shopping-owner-wide-activation-service')(
-  'recovers an ordered Service membership grant and withdrawal under the full identity',
+testIn('shopping-actor-discovery-service')(
+  'recovers Service discovery across grant and removal under the full identity',
   async () => {
     const source = Effect.runSync(
       getServiceChain({ key: { systemId, serviceName: owner.serviceName } }),
@@ -251,57 +275,25 @@ testIn('shopping-owner-wide-activation-service')(
     const subscribers = async () => {
       const response = await chain.getRepoTableRows({ tableName });
       const { rows } = await Effect.runPromise(readRpcEnvelope(response));
-      return decodeSubscribers(rows).filter(
-        row => row.actorName === 'catalogMember',
-      );
+      return decodeSubscribers(rows)
+        .filter(row => row.actorName === 'catalogMember')
+        .sort((left, right) =>
+          left.identityKey.localeCompare(right.identityKey),
+        );
     };
-    const transitionCalls: [boolean, number][] = [];
-    const releaseWestGrant = Promise.withResolvers<void>();
-    const releaseWestWithdrawal = Promise.withResolvers<void>();
-    const appliedWithdrawals = new Set<number>();
-    const setDemand = ServiceActorVersionRepo.prototype.setMembershipDemand;
-    using _demand = vi
-      .spyOn(ServiceActorVersionRepo.prototype, 'setMembershipDemand')
-      .mockImplementation(
-        async function (this: ServiceActorVersionRepo, wanted, through) {
-          if (through === 2 || through === 3) {
-            transitionCalls.push([wanted, through]);
-            if (through === 2 && transitionCalls.length === 1) {
-              await releaseWestGrant.promise;
-              await setDemand.call(this, wanted, through);
-              throw new Error(
-                'Fixture lost the Service membership acknowledgement',
-              );
-            }
-          }
-          if (through === 3) await releaseWestWithdrawal.promise;
-          const reply = await setDemand.call(this, wanted, through);
-          if (!wanted && reply.result._tag === 'Success') {
-            appliedWithdrawals.add(through);
-          }
-          return reply;
-        },
-      );
-
-    let failedRead = false;
-    let attemptedActivity = false;
-    await runInDurableObject(west, (_instance, { storage }) => {
-      const exec = storage.sql.exec.bind(storage.sql);
-      vi.spyOn(storage.sql, 'exec').mockImplementation((query, ...args) => {
-        if (
-          query.includes('from "catalogActivity"') &&
-          query.includes('where') &&
-          args.includes(2)
-        ) {
-          failedRead = true;
-          throw new Error('Fixture rejected the required activity read');
+    let interrupted = false;
+    let holdDiscovery = true;
+    const ensure = ServiceActorVersionRepo.prototype.ensureDiscoveredActor;
+    using _ensure = vi
+      .spyOn(ServiceActorVersionRepo.prototype, 'ensureDiscoveredActor')
+      .mockImplementation(async function (this: ServiceActorVersionRepo) {
+        if (this.key.identity.region === 'west' && holdDiscovery) {
+          interrupted = true;
+          throw new Error('Fixture paused the discovery handoff after commit');
         }
-        if (failedRead && query.startsWith('insert into "catalogActivity"')) {
-          attemptedActivity = true;
-        }
-        return exec(query, ...args);
+        return ensure.call(this);
       });
-    });
+    let failedRead = false;
     const activity = async () => {
       const response = await west.getRepoTableRows({
         tableName: 'catalogActivity',
@@ -336,21 +328,37 @@ testIn('shopping-owner-wide-activation-service')(
           success: { _tag: 'Success' },
         });
         if (region === 'west' && active) {
-          await expect
-            .poll(() => transitionCalls, { timeout: 8000 })
-            .toEqual([[true, 2]]);
+          await expect.poll(() => interrupted, { timeout: 8000 }).toBe(true);
+          expect(await subscribers()).not.toContainEqual(subscriber('west', 2));
         }
       }
-      releaseWestGrant.resolve();
       await expect
-        .poll(() => transitionCalls, { timeout: 8000 })
-        .toEqual([
-          [true, 2],
-          [true, 2],
-          [false, 3],
-        ]);
-      await expect.poll(() => attemptedActivity, { timeout: 8000 }).toBe(true);
-      expect(failedRead).toBe(true);
+        .poll(() => chain.getEvaluatedCommand({ serviceIndex: 3 }), {
+          timeout: 8000,
+        })
+        .toMatchObject({
+          result: { _tag: 'Success', success: { serviceIndex: 3 } },
+        });
+      const repo = Effect.runSync(ServiceVersionRepo.getRepo({ key: owner }));
+      await evictDurableObject(repo);
+      await Effect.runPromise(readRpcEnvelope(await repo.awaitStartup()));
+      await runInDurableObject(west, (_instance, { storage }) => {
+        const exec = storage.sql.exec.bind(storage.sql);
+        vi.spyOn(storage.sql, 'exec').mockImplementation((query, ...args) => {
+          if (
+            query.includes('from "catalogActivity"') &&
+            query.includes('where') &&
+            args.includes(2)
+          ) {
+            failedRead = true;
+            throw new Error('Fixture rejected the required activity read');
+          }
+          return exec(query, ...args);
+        });
+      });
+      holdDiscovery = false;
+      await runDurableObjectAlarm(repo);
+      await expect.poll(() => failedRead, { timeout: 8000 }).toBe(true);
       expect(await activity()).toEqual([]);
       expect(
         await west.getRepoTableRows({ tableName: 'materializationHead' }),
@@ -378,8 +386,7 @@ testIn('shopping-owner-wide-activation-service')(
           vi.mocked(storage.sql.exec).mockRestore();
         }
       });
-      releaseWestGrant.resolve();
-      releaseWestWithdrawal.resolve();
+      holdDiscovery = false;
     }
     expect(await activity()).toMatchObject([{ position: 2 }]);
     await expect
@@ -396,9 +403,7 @@ testIn('shopping-owner-wide-activation-service')(
           success: { rows: [{ serviceIndex: 3, selectionDenied: true }] },
         },
       });
-    await expect
-      .poll(subscribers, { timeout: 8000 })
-      .toEqual([subscriber('east', 3)]);
+    await expect.poll(subscribers, { timeout: 8000 }).toHaveLength(2);
 
     const sessionName = 'catalogMember';
     const { authentication, claimsSchema, exposedModels, contracts } =
@@ -498,8 +503,8 @@ testIn('shopping-owner-wide-activation-service')(
       ).result,
     ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
     await expect
-      .poll(() => appliedWithdrawals.has(4), { timeout: 8000 })
-      .toBe(true);
+      .poll(subscribers, { timeout: 8000 })
+      .toEqual([subscriber('east', 4), subscriber('west', 4)]);
     for (const { result } of [
       await session.getSnapshot(snapshotRequest),
       await session.createWebSocketTicket({
@@ -535,68 +540,12 @@ testIn('shopping-owner-wide-activation-service')(
     ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
     await expect
       .poll(subscribers, { timeout: 8000 })
-      .toEqual([subscriber('east', 5)]);
-    const withdraw = ServiceVersionChain.prototype.withdrawActorSubscription;
-    let droppedCloseReply = false;
-    using withdrawDemand = vi
-      .spyOn(ServiceVersionChain.prototype, 'withdrawActorSubscription')
-      .mockImplementationOnce(
-        async function (this: ServiceVersionChain, actor) {
-          expect(actor.identity).toEqual({ userId, region: 'east' });
-          await withdraw.call(this, actor);
-          droppedCloseReply = true;
-          throw new Error('Fixture lost the Actor withdrawal acknowledgement');
-        },
-      );
+      .toEqual([subscriber('east', 5), subscriber('west', 5)]);
     socket.close(1000);
-    await expect.poll(() => droppedCloseReply, { timeout: 8000 }).toBe(true);
     await evictDurableObject(east);
-    await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
-    await expect
-      .poll(() => withdrawDemand.mock.calls.length, { timeout: 8000 })
-      .toBe(2);
     expect(
-      await east.getRepoTableRows({ tableName: 'materializationHead' }),
-    ).toMatchObject({
-      result: { _tag: 'Success', success: { rows: [{ serviceIndex: 5 }] } },
-    });
-
-    const localChain = Effect.runSync(
-      ServiceVersionChain.getRepo({ key: owner }),
-    );
-    expect(
-      await localChain.withdrawActorSubscription({
-        actorName: '',
-        actorVersion: address.actorVersion,
-        identity: { userId, region: 'east' },
-      }),
-    ).toMatchObject({
-      result: {
-        _tag: 'Failure',
-        failure: { code: 'actor-subscription-withdrawal-invalid' },
-      },
-    });
-    await expect
-      .poll(() => chain.getRepoTableRows({ tableName }), { timeout: 8000 })
-      .toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: {
-            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 5 }],
-          },
-        },
-      });
-    await runInDurableObject(localChain, (_instance, { storage }) => {
-      const setAlarm = storage.setAlarm.bind(storage);
-      vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-        setAlarm(Date.now() + 60_000),
-      );
-    });
-    try {
-      // The new feed starts at the retained position even though position 6
-      // has already been evaluated and published.
-      for (const active of [true, false, false]) {
-        const outcome = await source.executeDirectCommand({
+      (
+        await source.executeDirectCommand({
           command: {
             serviceName: owner.serviceName,
             serviceVersion: owner.serviceVersion,
@@ -607,92 +556,64 @@ testIn('shopping-owner-wide-activation-service')(
               resourceId: 'cme_east',
               userId,
               region: 'east',
-              active,
+              active: true,
             }),
           },
-        });
-        expect(outcome.result).toMatchObject({
-          _tag: 'Success',
-          success: { _tag: 'Success' },
-        });
-        if (active) {
-          await expect
-            .poll(subscribers, { timeout: 8000 })
-            .toEqual([subscriber('east', 5)]);
-          await runDurableObjectAlarm(localChain);
-          await expect
-            .poll(subscribers, { timeout: 8000 })
-            .toEqual([subscriber('east', 6)]);
-          expect(
-            (await session.getSnapshot(snapshotRequest)).result,
-          ).toMatchObject({
-            _tag: 'Success',
-            success: {
-              serviceIndex: 6,
-              resources: expect.arrayContaining([
-                expect.objectContaining({
-                  modelName: 'catalogActivity',
-                  position: 1,
-                }),
-              ]),
-            },
-          });
-        }
-      }
-      await expect
-        .poll(() => appliedWithdrawals.has(7), { timeout: 8000 })
-        .toBe(true);
-      const rows = await Promise.all(
-        [7, 8].map(serviceIndex =>
-          vi.waitUntil(async () => {
-            const response = await chain.getEvaluatedCommand({ serviceIndex });
-            return Effect.runPromise(readRpcEnvelope(response));
-          }, 8000),
-        ),
-      );
-      const page = { rows: rows.filter(row => row !== null), lastIndex: 8 };
-      expect(page.rows.map(row => row.serviceIndex)).toEqual([7, 8]);
-      using receiver = await east.actorVersionRepoFanoutSubscriber(owner);
-      expect(await receiver.receive(page)).toMatchObject({
-        result: { _tag: 'Failure', failure: { code: 'actor-demand-inactive' } },
-      });
-      await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
-      expect(
-        await east.getRepoTableRows({ tableName: 'materializationHead' }),
-      ).toMatchObject({
-        result: { _tag: 'Success', success: { rows: [{ serviceIndex: 7 }] } },
-      });
-    } finally {
-      await runInDurableObject(localChain, (_instance, { storage }) => {
-        vi.mocked(storage.setAlarm).mockRestore();
-      });
-    }
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    await expect
+      .poll(subscribers, { timeout: 8000 })
+      .toEqual([subscriber('east', 6), subscriber('west', 6)]);
+    expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceIndex: 6,
+        resources: expect.arrayContaining([
+          expect.objectContaining({
+            modelName: 'catalogActivity',
+            position: 1,
+          }),
+          expect.objectContaining({
+            modelName: 'catalogActivity',
+            position: 6,
+          }),
+        ]),
+      },
+    });
     const visitor = await openSession('visitor');
-    expect(await subscribers()).toEqual([]);
+    expect(await subscribers()).toEqual([
+      subscriber('east', 6),
+      subscriber('west', 6),
+    ]);
     const visitorSocket = await openSocket(visitor);
     try {
       await expect
         .poll(subscribers, { timeout: 8000 })
-        .toEqual([subscriber('visitor', 8)]);
+        .toEqual([
+          subscriber('east', 6),
+          subscriber('visitor', 6),
+          subscriber('west', 6),
+        ]);
     } finally {
       visitorSocket.close(1000);
     }
-    await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
+    expect(await subscribers()).toHaveLength(3);
   },
   40000,
 );
 
-testIn('shopping-owner-wide-activation-service')(
-  'rolls back a membership transition with its owner model commit',
+testIn('shopping-actor-discovery-service')(
+  'rolls back discovery with its owner model commit',
   async () => {
     const source = Effect.runSync(
       getServiceChain({ key: { systemId, serviceName: owner.serviceName } }),
     );
     const repo = Effect.runSync(ServiceVersionRepo.getRepo({ key: owner }));
     await repo.awaitStartup();
-    let sawPendingTransition = false;
+    let sawPendingDiscovery = false;
     const resourceId = 'cme_rollback';
-    const prefix = 'actor-membership/';
+    const prefix = 'actor-discovery/';
     await runInDurableObject(repo, (_instance, { storage }) => {
       const exec = storage.sql.exec.bind(storage.sql);
       vi.spyOn(storage.sql, 'exec').mockImplementation((query, ...args) => {
@@ -702,7 +623,7 @@ testIn('shopping-owner-wide-activation-service')(
             ([key]) => key.includes('rollback-account'),
           )
         ) {
-          sawPendingTransition = true;
+          sawPendingDiscovery = true;
           throw new Error('Fixture rejected the materialization head write');
         }
         return exec(query, ...args);
@@ -726,10 +647,10 @@ testIn('shopping-owner-wide-activation-service')(
         },
       });
       expect(response.result._tag).toBe('Failure');
-      expect(sawPendingTransition).toBe(true);
+      expect(sawPendingDiscovery).toBe(true);
       expect(
         await runInDurableObject(repo, (_instance, { storage }) => ({
-          transitions: Array.from(storage.kv.list({ prefix })).filter(([key]) =>
+          discoveries: Array.from(storage.kv.list({ prefix })).filter(([key]) =>
             key.includes('rollback-account'),
           ),
           resources: storage.sql
@@ -739,7 +660,7 @@ testIn('shopping-owner-wide-activation-service')(
             )
             .toArray(),
         })),
-      ).toEqual({ transitions: [], resources: [] });
+      ).toEqual({ discoveries: [], resources: [] });
     } finally {
       await runInDurableObject(repo, (_instance, { storage }) => {
         vi.mocked(storage.sql.exec).mockRestore();

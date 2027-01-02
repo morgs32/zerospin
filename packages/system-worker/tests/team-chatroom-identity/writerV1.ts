@@ -20,7 +20,6 @@ export const writerV1 = makeActor({
       Effect.succeed({ identity: credentials }),
   },
   exposedModels: { message: messageV1 },
-  session: {},
   selections: { message: db.findMany(messageV1) },
   contracts: { post: postV1 },
 });

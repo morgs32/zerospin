@@ -167,7 +167,6 @@ const mentorV1 = {
   guards: [],
   historicalContracts: {},
   models: { roster: 1 },
-  session: {},
   exposedModels: {
     roster: { ...rosterV1, propertiesShape: { displayName: textProperty } },
   },
