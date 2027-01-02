@@ -23,6 +23,18 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+/** Actor activity needs the local state at every position. Request policies
+ * can call providers, so request-only Actors authorize at protected reads
+ * and delivery under the current provider state. */
+export function requiresActorPositionReplay(
+  actor: IActorAuthorizationOwner['actor'] | undefined,
+): boolean {
+  return Boolean(
+    actor?.onEvaluatedCommand ||
+    (actor?.capturedIdentities && !actor.aggregateApis),
+  );
+}
+
 /** A failed read stays attached to the surrounding projection transaction. */
 export function evaluateActorAtPosition(
   props: IActorAuthorizationOwner & {
@@ -36,10 +48,8 @@ export function evaluateActorAtPosition(
     retireCommandSchedule(tx, command.schedule);
   }
   const hook = actor.onEvaluatedCommand;
-  // Pinned Aggregate API reads are checked on request and delivery. Their
-  // current provider views have no position in this owner's replay.
-  if (!hook && actor.aggregateApis) {
-    return Effect.succeed({ _tag: 'Authorized' as const });
+  if (!requiresActorPositionReplay(actor)) {
+    return Effect.void;
   }
   const program = Effect.gen(function* () {
     const shape = actor.authentication?.identity;

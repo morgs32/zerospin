@@ -1069,13 +1069,11 @@ it('shares one ordered feed per identity and retains it after the last Node clos
       await runDurableObjectAlarm(repo);
       return response.result;
     }).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 0 } });
-    expect(
-      (
-        await history.getRepoTableRows({
-          tableName: 'actorVersionRepoFanoutSubscribers',
-        })
-      ).result,
-    ).toMatchObject({ _tag: 'Success', success: { rows: [] } });
+    const { result }: IRpcEnvelope<IRepoTableData> =
+      await history.getRepoTableRows({
+        tableName: 'actorVersionRepoFanoutSubscribers',
+      });
+    expect(result).toMatchObject({ _tag: 'Success', success: { rows: [] } });
   }
 
   const connect = async (nodeId: string, view: ReturnType<typeof viewer>) => {

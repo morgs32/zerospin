@@ -111,7 +111,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       dispositionChainHash: nextDispositionChainHash,
     };
 
-    selectionDenied = observation._tag === 'ActorAccessDenied';
+    selectionDenied = observation?._tag === 'ActorAccessDenied';
   }
 
   // A retry has no new range. An empty net delta still advances the head.

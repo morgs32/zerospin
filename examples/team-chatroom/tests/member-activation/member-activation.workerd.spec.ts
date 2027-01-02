@@ -267,6 +267,108 @@ testIn('member-activation-owner')(
 );
 
 const it = testIn('member-activation');
+it('advances the invitee feed while email verification remains on requests', async () => {
+  using _fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const aggregateId = 'invitee-request-authorization';
+  const invitee = teamV2.actors.invitee;
+  const address = {
+    aggregateName: teamV2.name,
+    aggregateVersion: teamV2.version,
+    actorName: invitee.name,
+    actorVersion: invitee.version,
+  };
+  const team = instance.getAggregateApi(teamV2, aggregateId);
+  expect(
+    (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
+      ._tag,
+  ).toBe('Success');
+  expect(
+    (
+      await Effect.runPromise(
+        team.setTeamAdmin({ userId: 'user_alice', admin: true }),
+      )
+    )._tag,
+  ).toBe('Success');
+
+  const [alice, bob] = [
+    env.TEST_CLERK_SESSIONS.alice,
+    env.TEST_CLERK_SESSIONS.bob,
+  ].map(cookie => /^__session[^=]*=([^;]+)/u.exec(cookie)?.[1]);
+  assert(alice && bob, 'Expected fixture Clerk sessions');
+  const access = await new AggregateApi({
+    systemName: system.name,
+    ...address,
+  }).authenticate({ aggregateId, credentials: { token: bob } });
+  const sessionName = 'invitee';
+  const session = await access.openSession({
+    sessionName,
+    aggregateSessionLock: makeAggregateSessionLock({
+      ...address,
+      sessionName,
+      identity: invitee.authentication.identity,
+      claimsSchema: invitee.claimsSchema,
+      models: invitee.exposedModels,
+      modelNames: [],
+      contracts: invitee.contracts,
+    }),
+  });
+  const { result: issued } = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  assert(issued._tag === 'Success', 'Invitee socket ticket');
+  const response = await SELF.fetch(
+    'https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=' +
+      encodeURIComponent(issued.success.ticket),
+    { headers: { Upgrade: 'websocket' } },
+  );
+  const socket = response.webSocket;
+  assert(socket, 'Invitee socket upgrade');
+  socket.accept();
+  try {
+    const chain = await Effect.runPromise(
+      getAggregateVersionChain({
+        key: { ...address, aggregateId, systemId: getInstanceSystemId() },
+      }),
+    );
+    const cursor = async () => {
+      const { rows } = await Effect.runPromise(
+        readRpcEnvelope(
+          await chain.getRepoTableRows({
+            tableName: 'actorVersionRepoFanoutSubscribers',
+          }),
+        ),
+      );
+      return rows.find(row => row.actorName === invitee.name)
+        ?.acknowledgedAggregateIndex;
+    };
+    await expect.poll(cursor, { timeout: 8000 }).toBe(2);
+    const admin = makeActorApi({
+      url: 'https://api.team-chatroom.zerospin.localhost',
+    })
+      .getAggregateApi(teamV2, aggregateId)
+      .actors.admin({ credentials: { token: alice } });
+    expect(
+      (
+        await Effect.runPromise(
+          admin.inviteMember({
+            invitationId: 'inv_request_authorization',
+            targetEmail: 'bob@example.org',
+            targetUserId: null,
+            role: 'member',
+          }),
+        )
+      )._tag,
+    ).toBe('Success');
+    // An email offer would require Clerk in the request policy. The Actor
+    // feed can acknowledge it using the local owner position alone.
+    await expect.poll(cursor, { timeout: 8000 }).toBe(3);
+  } finally {
+    socket.close();
+  }
+}, 20_000);
 it('keeps one pre-login feed through revocation and rejoin', async () => {
   using _fetch = vi
     .spyOn(globalThis, 'fetch')

@@ -6,10 +6,7 @@ import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types'
 import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
 
-import {
-  bindProjection,
-  validateActorIdentity,
-} from '../projection/actorProjection.js';
+import { bindProjection } from '../projection/actorProjection.js';
 
 export const readServiceResources = Effect.fn('readServiceResources')(
   function* (
@@ -18,7 +15,6 @@ export const readServiceResources = Effect.fn('readServiceResources')(
     actor: IAnyServiceActorRelease,
     identity: Readonly<Record<string, unknown>>,
   ) {
-    yield* validateActorIdentity({ actor, identity });
     if (!actor.exposedModels) return [];
     const { exposedModels } = actor;
     return yield* readSelectedResources({

@@ -25,7 +25,7 @@ export function makeActorLifetime<R>(props: {
   actor: IActor;
   enrollment: {
     status(): IActorInitializationStatus;
-    start(): Effect.Effect<void, unknown>;
+    start(): Effect.Effect<void>;
   };
   checkpoint(): IResourceBranchCheckpoint;
   versionChain: Effect.Effect<ISource, unknown, R>;
@@ -60,14 +60,19 @@ export function makeActorLifetime<R>(props: {
 
   return {
     ensure: Effect.fn('ActorLifetime.ensure')(function* () {
-      if (kv.get(lifetimeKey) !== undefined) return;
-      yield* props.recovery.commitWithRecovery(
-        Effect.sync(() => {
-          if (kv.get(lifetimeKey) === undefined) {
-            kv.put(lifetimeKey, 'enrolling' satisfies ILifetime);
-          }
-        }),
-      );
+      const lifetime = kv.get<ILifetime>(lifetimeKey);
+      if (lifetime === 'subscribed') return;
+      if (lifetime === undefined) {
+        yield* props.recovery.commitWithRecovery(
+          Effect.sync(() => {
+            if (kv.get(lifetimeKey) === undefined) {
+              kv.put(lifetimeKey, 'enrolling' satisfies ILifetime);
+            }
+          }),
+        );
+      }
+      // Persist the start promptly. Recovery can repeat it after an interruption.
+      yield* props.enrollment.start();
     }),
   };
 }

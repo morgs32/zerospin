@@ -359,7 +359,7 @@ describe('Whole Actor selection delivery', () => {
       }),
   );
   it.effect(
-    'captures Team position 12 once and delivers from the two durable predecessors',
+    'retains separate Team position 12 deltas through independent acknowledgements',
     () =>
       Effect.gen(function* () {
         const team = yield* openSelectionStorage(teamDb);
@@ -484,11 +484,16 @@ describe('Whole Actor selection delivery', () => {
           { enrolledAt: 9, acknowledgedIndex: null },
         ]);
         const searchId = state()[1]!.subscriberId;
-        const pending = () => team.db.select().from(pendingChanges).all();
+        const pending = () =>
+          team.db
+            .select()
+            .from(pendingChanges)
+            .orderBy(pendingChanges.selectionId)
+            .all();
         const captured = pending();
-        expect(captured).toHaveLength(1);
         expect(captured).toMatchObject([
           { sourceIndex: 12, previousSourceIndex: 5 },
+          { sourceIndex: 12, previousSourceIndex: 0 },
         ]);
         expect(yield* queue.deliver(searchId)).toBe(9);
         expect(seen.at(-1)).toMatchObject({
@@ -514,7 +519,7 @@ describe('Whole Actor selection delivery', () => {
           { acknowledgedIndex: 12 },
           { acknowledgedIndex: 9 },
         ]);
-        expect(pending()).toEqual(captured);
+        expect(pending()).toEqual(captured.slice(1));
         const [searchDelta, usersDelta] = seen.slice(-2).map(row => row.input);
         expect(usersDelta).toMatchObject({
           sourceIndex: 12,
@@ -560,7 +565,7 @@ describe('Whole Actor selection delivery', () => {
         ).toMatchObject({ value: 'lost Search delta reply' });
         yield* team.reopen;
         yield* searchChain.reopen;
-        expect(pending()).toEqual(captured);
+        expect(pending()).toEqual(captured.slice(1));
         expect(state()).toMatchObject([
           { acknowledgedIndex: 12 },
           { acknowledgedIndex: 9 },
@@ -851,7 +856,7 @@ describe('Whole Actor selection delivery', () => {
         });
         expect(result?.outcome._tag).toBe('Success');
         expect(progress()).toEqual([41, null]);
-        expect(pending()).toEqual([42, 43]);
+        expect(pending()).toEqual([42, 43, 43]);
         expect(yield* queue.deliver(usersId!)).toBe(43);
         expect(progress()).toEqual([43, null]);
         expect(pending()).toEqual([43]);

@@ -39,6 +39,7 @@ import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
+import { requiresActorPositionReplay } from '../projection/evaluateActorAtPosition.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
@@ -245,12 +246,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   }
 
   #requiresReplay(): boolean {
-    const actor = this.#declaredActor();
-    // An owner snapshot may already be past the discovery that created this Actor.
-    return Boolean(
-      actor?.onEvaluatedCommand ||
-      (actor?.capturedIdentities && !actor.aggregateApis),
-    );
+    return requiresActorPositionReplay(this.#declaredActor());
   }
 
   #declaredActor() {

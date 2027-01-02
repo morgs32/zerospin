@@ -283,9 +283,11 @@ own activity. Its VersionRepo applies each recorded owner evaluation before
 running the Actor's local `authorize` policy against the owner rows at that
 position. This policy must run synchronously and use the verified identity,
 local reads and the evaluation time. Discovery creates the Actor independently
-of authorization. Denial preserves Actor-owned rows and advances the
-evaluation checkpoint. An unavailable required read leaves the evaluation
-pending.
+of authorization. For Actors with local position policies, denial preserves
+Actor-owned rows and advances the evaluation checkpoint. An unavailable required
+local read leaves the evaluation pending. Request-only policies can use
+services such as Clerk and pinned Aggregate APIs. Zerospin checks those policies
+on protected requests and delivery using the current provider state.
 
 The hook receives `command`, `identity`, private `access`, a scoped read
 `db` and the declared `operations`. The command includes failed outcomes and

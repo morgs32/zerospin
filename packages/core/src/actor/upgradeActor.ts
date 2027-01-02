@@ -26,8 +26,8 @@ import { isModel } from '../models/make/makeModel.ts';
 import {
   isProjectionDescription,
   makeQueryDbVersion,
-  type IProjectionDescription,
   type IAnyQueryDbVersion,
+  type IProjectionDescription,
   type IQueryDbVersion,
   type IQuerySelections,
   type IValidQuerySelections,
