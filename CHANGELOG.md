@@ -1,16 +1,58 @@
-## Unreleased
+## 1.0.0-alpha.34
 
-Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. Admitted commands now use `origin` as their sole discriminator. Trusted and authenticated direct calls both record `origin: 'direct'`. Only authenticated calls carry verified Actor facts.
+Direct command callers now receive a flat `ICommandOutcome<S, F>`. Branch on `outcome._tag` and read `outcome.success` or `outcome.failure` alongside the original `outcome.finalizedAt`. A successful JSON `null` is a finalized result.
 
-Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending.
+An authenticated command keeps its admitted identity and the original access
+decision from `AggregateVersionRepo` or `ServiceVersionRepo`. A recorded denial stays denied. For
+authorized input, each receiving release applies its own Actor guard,
+selection, contract and eligible extension at the original logical time.
+Reconstruction applies retained operations and preserves that release’s
+recorded result. Replay produces neither provider calls nor duplicate original
+submission outcomes.
 
-Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. Both Aggregate and Service publishers now require `subscribable: true` on the read-only source Actor. Aggregate publishers expose the original models. Service publishers can limit fields and filter rows by the subscribing Aggregate ID. Key each entry in `subscriptions` by the publishing Actor’s exact name. Import the exposed model directly in contracts, Actors, queries and Sessions. Remove generated model declarations and key each model by its original name. A release rejects duplicate names across owned and subscribed models.
+`upgradeActor` uses separate synchronous historical identity and access adapters. A guard reaches an unavailable access field only when it
+evaluates that field’s Effect. A valid historical command that needs an
+unavailable fact advances with a release-local unsupported outcome.
+Malformed evidence stops at the prior checkpoint.
+
+SystemWorker preflight checks retained declarations, including Actor access
+schemas, and fixed layouts before activating a release.
+Native Systems check the System catalog for SQLite `user_version = 3`.
+Both checks cover the new outcome representation even when the first Chain
+has yet to open.
+
+Standalone Aggregate storage requires version 25 for the new outcome format. Opening version 24 reports `node-storage-reset-required` and leaves the stored commands intact. There is no migration. Use empty affected storage and obtain separate approval for any reset.
+
+Actor authentication now returns `{ identity, expiresAt? }`. Remove authored
+`claimsSchema` declarations and read current membership or permissions in
+`authorize`. An Actor can declare an `accessSchema` when its guards need typed
+facts from the decision. Those private facts remain with the original
+execution evidence. They stay out of browser snapshots and command
+submissions.
+
+Update ordinary contract payload adapters to return a payload synchronously.
+Actor calls pass `{ payload, identity }` with the receiving Actor’s verified
+identity. Trusted calls pass `{ payload }`. Use `AdapterRefused` in either
+direction when a valid input is outside the receiving version’s supported
+range. Actor upgrades adapt identity and private access independently.
+
+Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. Admitted commands now use `origin` as their sole discriminator. Trusted and authenticated direct calls both record `origin: 'direct'`. Only authenticated calls carry verified Actor facts. Declare authenticated grants on the Actor. Withdrawing a grant closes fresh invocation on adopting releases and preserves replay. To end support, withdraw remaining fresh grants and declare `endSupport` on an owner upgrade.
+
+Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending. The issuing operation registers its continuation for replay with the frozen payload and original settlement.
+
+Declare `exposedModels` on the Actor. Remove the Actor’s `session` option and move any Session initializer to the top-level `initialize` field. Use `identities` for proactive discovery. Once created, an Actor continues processing ordered evaluations through logout for the lifetime of its release. Access checks still apply.
+
+Replace standalone Agents and `ownerWide` Actors with `onEvaluatedCommand` on the owner release for owner-wide work or on the Actor for individual work. Declare `scheduledContracts`, schedule with `scheduleCommand`, and select a `scheduleDispatcher` release on each scheduling owner in `makeSystem`.
+
+Set `subscribable: true` on each publisher Actor. Both directions support `makeLimitedModel` and select rows using the verified subscribing owner’s identity. Key each entry in `subscriptions` by the publishing Actor’s exact name. Import the exposed model directly in contracts, Actors, queries and Sessions. Remove generated model declarations and key each model by its original name. A release rejects duplicate names across owned and subscribed models.
+
+Reciprocal subscriptions can start without a viewer. Declare retiring releases with `retired(release)`. Successful activation closes connected retiring releases to new work and lets admitted work drain.
 
 Each Aggregate instance supplies its selection at enrollment and every subsequent change in commit order. Publishers retain each change until every destination that needs it has durably admitted it. The destination Chain assigns a position to each private subscription command. Each consuming release applies the update independently before granting access to its initial selection. Full Service reads return `{ aggregateId, resource }` with the original model name, version, ID, timestamps and attributes. Use `sdk.whereSource(model, { aggregateId, id })` to address one copy. In Service Session definitions, list these models under `aggregateModels`. In Aggregate Sessions, list models selected from Services under `serviceModels`. Session locks check these lists against the consuming release.
 
-Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 24 database.
+Use `useSubmissions` or the DevTools **Submissions** tab to follow locally staged commands. Each Node keeps its own durable journal. Tabs attached to the same Node share that journal.
 
-Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2` for Node push recovery, Actor selection paging, flat command outcomes, Aggregate subscriptions, continuation settlement, command origins, private subscription updates and private command resolutions. Earlier command layouts are incompatible. Standalone Native Systems require catalog version 2. Connected Nodes retain their pending submissions. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
+Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. Check the SystemWorker layout and Native catalog before opening affected storage. Connected Nodes retain their pending submissions. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
 ## 1.0.0-alpha.33
 
