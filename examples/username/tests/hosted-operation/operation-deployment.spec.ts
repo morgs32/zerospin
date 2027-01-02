@@ -445,7 +445,7 @@ it('refuses a new external reader of an incompatible pinned provider before host
   const initial = await activate(legacy, 0);
   await confirm(initial, 0);
   const api = makeSystemApi({ url: origin, secretKey }).getServiceApi(usersV1);
-  const lookup = { userId: 'usr_legacy', aggregateId: 'rsv_legacy' };
+  const lookup = { userId: 'usr_legacy', aggregateId: 'rsv_legacy' } as const;
   expect(
     await Effect.runPromise(api.createUser({ ...lookup, username: 'rowan' })),
   ).toMatchObject({
