@@ -8,9 +8,12 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
+import type { IExternalInvocationRead } from '../../externalOperations/externalInvocationRead.js';
+
 import type {
   IPinnedReadCount,
   IPinnedReadRepoType,
+  IPinnedReadRequest,
   IReleaseUseRegistration,
 } from './releaseUse.js';
 
@@ -31,7 +34,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
 
   async function updateReleaseUse(
     method: 'registerReleaseUse' | 'releaseReleaseUse',
-    registration: IReleaseUseRegistration,
+    registration: IPinnedReadRequest,
   ) {
     const installation = env.ZEROSPIN_HOSTED_REGISTRATION;
     if (installation) {
@@ -57,10 +60,16 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
   function runNamed<A, E>(
     method: string,
     read: () => Promise<IResult<A, E>>,
+    externalInvocation?: IExternalInvocationRead,
   ): Promise<IResult<A, E>> {
-    return withPin(method, read, ({ failure }) => {
-      throw makeZerospinError(failure);
-    });
+    return withPin(
+      method,
+      read,
+      ({ failure }) => {
+        throw makeZerospinError(failure);
+      },
+      externalInvocation,
+    );
   }
 
   async function withPin<A>(
@@ -70,6 +79,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       result: Extract<IResult<never, IZerospinErrorJson>, { _tag: 'Failure' }>,
       telemetry: IRpcEnvelope<void, IZerospinErrorJson>['telemetry'],
     ) => A,
+    externalInvocation?: IExternalInvocationRead,
   ): Promise<A> {
     if (!active) {
       const registration = { ...owner, registrationId: crypto.randomUUID() };
@@ -86,7 +96,9 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       // its own admission decision after the catalog fence.
       const grant = await updateReleaseUse(
         'registerReleaseUse',
-        use.registration,
+        externalInvocation === undefined
+          ? use.registration
+          : { ...use.registration, externalInvocation },
       );
       const { result, telemetry } = grant;
       if (result._tag === 'Failure') {

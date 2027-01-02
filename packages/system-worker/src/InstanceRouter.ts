@@ -11,9 +11,14 @@ import { mapParseError } from '@zerospin/error';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
 import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
+import {
+  ExternalInvocationRead,
+  type IExternalInvocationRead,
+} from './externalOperations/externalInvocationRead.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
 import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
@@ -69,17 +74,17 @@ const ExternalServiceApiRead = Schema.Struct({
   release: OwnerReleaseSchema,
   contractName: Schema.NonEmptyString,
   alias: Schema.NonEmptyString,
-  method: Schema.NonEmptyString,
+  method: Schema.Union([Schema.NonEmptyString, ExternalInvocationRead]),
 });
 
 export async function readGrantedServiceApi(
   release: IOwnerRelease,
   contractName: string,
   alias: string,
-  method: string,
+  method: string | IExternalInvocationRead,
   input: unknown,
 ) {
-  const { release: source } = Effect.runSync(
+  const { release: source, method: read } = Effect.runSync(
     Schema.decodeUnknownEffect(ExternalServiceApiRead)(
       { release, contractName, alias, method },
       { onExcessProperty: 'error' },
@@ -90,6 +95,25 @@ export async function readGrantedServiceApi(
       }),
     ),
   );
+  if (typeof read !== 'string') {
+    const { source: address, externalContractName } = read;
+    const ownerRelease =
+      'aggregateId' in address
+        ? {
+            aggregateName: address.aggregateName,
+            aggregateVersion: address.aggregateVersion,
+          }
+        : address;
+    if (
+      !isEqual(source, ownerRelease) ||
+      externalContractName !== contractName ||
+      read.alias !== alias
+    ) {
+      throw new Error(
+        'Service API read not granted to this external invocation',
+      );
+    }
+  }
   const { owner, declared } = await declaration(source);
   const contractVersion = declared.external[contractName];
   const dependency =
@@ -97,7 +121,9 @@ export async function readGrantedServiceApi(
       ? undefined
       : owner?.contractVersions[contractName]?.[contractVersion]?.external
           ?.serviceApis?.[alias];
-  if (!dependency?.methods.includes(method)) {
+  if (
+    !dependency?.methods.includes(typeof read === 'string' ? read : read.method)
+  ) {
     throw new Error('Service API read not granted to this external contract');
   }
   const { serviceName, serviceVersion } = dependency;
@@ -106,7 +132,7 @@ export async function readGrantedServiceApi(
       key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
     }),
   );
-  return repo.readReleaseApi(method, input);
+  return repo.readReleaseApi(read, input);
 }
 
 /** Private owner-release binding for Instance-scoped reads and projection delivery. */
@@ -133,7 +159,7 @@ export class InstanceRouter extends WorkerEntrypoint<
   readExternalServiceApi(
     contractName: string,
     alias: string,
-    method: string,
+    method: string | IExternalInvocationRead,
     input: unknown,
   ) {
     return readGrantedServiceApi(

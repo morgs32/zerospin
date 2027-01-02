@@ -97,6 +97,7 @@ export const reconcileReleaseUse = Effect.fn('SystemRepo.reconcileReleaseUse')(
       registration =>
         Effect.gen(function* () {
           const inspection = yield* inspectReleaseUse(registration).pipe(
+            Effect.timeout('30 seconds'),
             Effect.catchCause(() => Effect.succeed(null)),
           );
           storage.transactionSync(() => {

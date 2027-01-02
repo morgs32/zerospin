@@ -21,7 +21,7 @@ declare namespace Cloudflare {
     ZEROSPIN_BUILD_SHA256?: string;
     ZEROSPIN_HOSTED_REGISTRATION?: {
       registerReleaseUse(
-        registration: import('./src/SystemRepo/releaseUse/releaseUse.js').IReleaseUseRegistration,
+        registration: import('./src/SystemRepo/releaseUse/releaseUse.js').IPinnedReadRequest,
         versionId: string,
       ): ReturnType<
         import('./src/InstanceWorker.js').default['registerHostedReleaseUse']

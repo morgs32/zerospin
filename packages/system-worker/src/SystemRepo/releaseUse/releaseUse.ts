@@ -9,6 +9,7 @@ import * as Schema from 'effect/Schema';
 import { aggregateActorVersionRepoNameUtils } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateChainNameUtils } from '../../AggregateChain/aggregateChainName.js';
 import { aggregateVersionRepoNameUtils } from '../../AggregateVersionRepo/aggregateVersionRepoName.js';
+import { ExternalInvocationRead } from '../../externalOperations/externalInvocationRead.js';
 import { serviceActorVersionRepoNameUtils } from '../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { serviceChainNameUtils } from '../../ServiceChain/serviceChainName.js';
 import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
@@ -28,6 +29,12 @@ export const ReleaseUseRegistration = Schema.Struct({
   registrationId: Schema.NonEmptyString,
 });
 
+export const PinnedReadRequest = Schema.Struct({
+  ...ReleaseUseRegistration.fields,
+  externalInvocation: Schema.optionalKey(ExternalInvocationRead),
+});
+
+export type IPinnedReadRequest = typeof PinnedReadRequest.Type;
 export type IReleaseUseRegistration = typeof ReleaseUseRegistration.Type;
 export type IPinnedReadRepoType = Exclude<
   IReleaseUseRegistration['repoType'],

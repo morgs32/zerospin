@@ -79,7 +79,7 @@ export const getExecutableOwnerSpec = makeFn(
     return yield* makeZerospinError('owner-release-retired');
   }
   const readiness = kv.get(selectionReadinessKey(release));
-  if (readiness === 'pending') {
+  if (readiness === 'pending' || readiness === 'history-only') {
     return yield* makeZerospinError('owner-release-not-ready');
   }
   const spec = yield* getAcceptedSystemSpec({ db, selection: release });

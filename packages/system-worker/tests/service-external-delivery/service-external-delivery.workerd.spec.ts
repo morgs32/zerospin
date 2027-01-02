@@ -4,6 +4,7 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import type { IReleaseApiGatewayRpc } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
@@ -39,6 +40,7 @@ import {
   listPinnedOwnerReleases,
   readExecutingSystemSpec,
 } from '../../src/workerConfiguration/workerConfiguration.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { testIn } from '../workerdProject.ts';
 
@@ -501,6 +503,123 @@ it.each([
   },
 );
 
+it('finishes an admitted external Service API read after both exact releases close', async () => {
+  const usersRelease = { serviceName: 'users', serviceVersion: 1 };
+  const releases = [release, usersRelease];
+  const usersChain = env.SERVICE_CHAIN.getByName(
+    `sc_${fixture.systemId}/users`,
+  );
+  const reservationId = 'rsv_retiring_read';
+  const userId = 'usr_retiring_read';
+  const query = { userId, aggregateId: reservationId };
+  const created = await usersChain.executeDirectCommand({
+    command: {
+      ...usersRelease,
+      origin: 'direct',
+      commandName: 'createUser',
+      contractVersion: 1,
+      payload: JSON.stringify({ ...query, username: 'juniper' }),
+    },
+  });
+  expect(created.result).toMatchObject({ success: { _tag: 'Success' } });
+  const response = await SELF.fetch('https://instance.test', {
+    headers: { Upgrade: 'websocket' },
+  });
+  const socket = response.webSocket;
+  if (!socket) throw new Error('Expected the administrative RPC WebSocket');
+  socket.accept();
+  using gateway = newWebSocketRpcSession<IReleaseApiGatewayRpc>(socket);
+  using usersApi = await gateway.getServiceApi({
+    ...usersRelease,
+    zerospinSecretKey: 'sk_dev',
+  });
+  expect(await usersApi.findUsername!(query)).toEqual({
+    _tag: 'Success',
+    success: 'juniper',
+  });
+
+  await env.PINNED_PROVIDER.put('control/' + reservationId, 'held');
+  const command = {
+    ...release,
+    origin: 'direct',
+    commandName: 'requestReservationUsername',
+    contractVersion: 1,
+    payload: JSON.stringify({ reservationId, userId }),
+  } as const;
+  try {
+    const parent = await source().admitDirectCommand({ command });
+    if (parent.result._tag === 'Failure')
+      expect.fail(parent.result.failure.code);
+    const parentCommandId = parent.result.success.id;
+    await expect.poll(readProviderCalls, window).toHaveLength(1);
+    expect(await readCommand(2)).toBeNull();
+
+    const activated = await activateReleaseRetirements(releases);
+    if (activated._tag === 'Failure') expect.fail(activated.failure.code);
+    expect((await catalog().retireReleases(releases)).result).toMatchObject({
+      success: { status: 'retiring', releases },
+    });
+    await expect(usersApi.findUsername!(query)).rejects.toThrow(
+      'owner-release-retired',
+    );
+    expect(
+      (await source().admitDirectCommand({ command })).result,
+    ).toMatchObject({
+      failure: { code: 'owner-release-retired' },
+    });
+
+    const [pending] = await getRepoRows(await getRepo(), 'externalInvocations');
+    if (!pending) expect.fail('Expected a claimed assignment');
+    const position = operationPosition({
+      parentCommandId,
+      operationIndex: pending.operationIndex,
+    });
+    for (const mismatch of [
+      { operationIndex: position.operationIndex + 1 },
+      { alias: 'undeclared' },
+      { externalContractVersion: 2 },
+    ]) {
+      const request = await catalog().registerReleaseUse({
+        release: usersRelease,
+        repoType: 'ServiceVersionRepo',
+        repoName: `svr_${fixture.systemId}/users/1`,
+        durableObjectId: crypto.randomUUID(),
+        registrationId: crypto.randomUUID(),
+        externalInvocation: {
+          ...position,
+          source: release,
+          externalContractName: 'probeReservationWork',
+          externalContractVersion: 1,
+          alias: 'users',
+          method: 'findUsername',
+          ...mismatch,
+        },
+      });
+      expect(request.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'external-invocation-read-not-granted' },
+      });
+    }
+  } finally {
+    await env.PINNED_PROVIDER.put('release/' + reservationId, 'ready');
+  }
+
+  await expect
+    .poll(() => readCommand(2), window)
+    .toMatchObject({
+      commandName: 'completeReservationProbe',
+      origin: 'continuation',
+      sourceIndex: 1,
+      outcome: { _tag: 'Success' },
+    });
+  expect(readFrozenInput((await readCommand(2))?.payload)).toMatchObject({
+    outcome: { _tag: 'Success', success: 'juniper' },
+  });
+  await expect
+    .poll(async () => (await catalog().retireReleases(releases)).result, window)
+    .toMatchObject({ success: { status: 'retired', releases } });
+});
+
 // 1. Disconnect during lookup 42. 2. Recover and finish 43. 3. Release 42.
 testDisconnect(
   'admits the Users@1 username for 43 before the held lookup for 42 after a disconnect and ServiceChain restart',
@@ -692,18 +811,14 @@ testDisconnect(
         enqueueIndex: 1,
         ...position,
       };
-      const retired = (await catalog().retireRelease(release)).result;
+      const retired = (await catalog().reconcileReleaseUse(release)).result;
       expect(retired).toMatchObject({
-        success: {
-          status: 'blocked',
-          release,
-          blockers: expect.arrayContaining([
-            expect.objectContaining({
-              ...chainRegistration(),
-              work: expect.arrayContaining([expect.objectContaining(running)]),
-            }),
-          ]),
-        },
+        success: expect.arrayContaining([
+          expect.objectContaining({
+            ...chainRegistration(),
+            work: expect.arrayContaining([expect.objectContaining(running)]),
+          }),
+        ]),
       });
       expect(await heldUsernameReplies()).toEqual(heldReplies);
       expect(await readCommand(4)).toBeNull();
@@ -1197,7 +1312,7 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
     .toMatchObject([{ status: 'conflict', submission: expect.any(String) }]);
   const retained = await rows();
   expect(operationPosition(retained[0])).toEqual(position);
-  const retired = await catalog().retireRelease(release);
+  const retired = await catalog().reconcileReleaseUse(release);
   const blocked = {
     step: 'conflict',
     ...position,
@@ -1209,11 +1324,7 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
   };
   expect(retired.result).toMatchObject({
     _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release,
-      blockers: [{ ...chainRegistration(), work: [blocked] }],
-    },
+    success: [{ ...chainRegistration(), work: [blocked] }],
   });
   await getRepoControl().runInvocationAlarm();
   expect(await rows()).toEqual(retained);
@@ -1336,10 +1447,16 @@ it('retries the frozen input against published history after reservations@1 reti
         resources: [{ id: 'rsv_publish', expiresAt: 1 }],
         head: [{ serviceIndex }],
       });
+      expect((await activateReleaseRetirements([release]))._tag).toBe(
+        'Success',
+      );
       await expect
-        .poll(() => catalog().retireRelease(release), window)
+        .poll(() => catalog().retireReleases([release]), window)
         .toMatchObject({
-          result: { _tag: 'Success', success: { status: 'retired', release } },
+          result: {
+            _tag: 'Success',
+            success: { status: 'retired', releases: [release] },
+          },
         });
       expect(
         (await chain.admitDirectCommand({ command: parentCommand })).result,

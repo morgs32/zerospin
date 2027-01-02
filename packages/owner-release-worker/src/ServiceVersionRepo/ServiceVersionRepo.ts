@@ -17,6 +17,10 @@ import {
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
+import {
+  ExternalInvocationRead,
+  type IExternalInvocationRead,
+} from '@zerospin/system-worker/externalOperations/externalInvocationRead';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
   makeServiceContinuationAcknowledgementSchema,
@@ -867,9 +871,26 @@ export class ServiceVersionRepo
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 
-  async readReleaseApi(method: string, input: unknown) {
+  async readReleaseApi(
+    method: string | IExternalInvocationRead,
+    input: unknown,
+  ) {
+    const externalInvocation =
+      typeof method === 'string'
+        ? undefined
+        : Effect.runSync(
+            Schema.decodeUnknownEffect(ExternalInvocationRead)(method, {
+              onExcessProperty: 'error',
+            }).pipe(
+              mapParseError({
+                code: 'release-api-address-invalid',
+                prefix: 'Invalid external Service API read',
+              }),
+            ),
+          );
     return readReleaseApi({
-      name: method,
+      name: typeof method === 'string' ? method : method.method,
+      ...(externalInvocation && { externalInvocation }),
       input,
       prepare: this[prepareRepoStartup],
       pinnedReads: this.#pinnedReads,

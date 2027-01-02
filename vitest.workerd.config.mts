@@ -20,6 +20,7 @@ import type {
 import { build } from 'esbuild';
 import { defineProject } from 'vitest/config';
 
+import { makeHostedSelectionPins } from './examples/team-chatroom/tests/selection-hosted/hostedSelectionPins.ts';
 /* oxlint-disable eslint/no-restricted-imports -- Workerd fixtures use the CLI's production entrypoint and Durable Object binding generators. */
 import {
   makeOwnerReleaseEntrypoint,
@@ -361,6 +362,11 @@ const independentSelectionReleases = [
   serviceRelease('users', 1, './usersV1.ts', 'usersV1'),
   serviceRelease('users', 2, './usersV2.ts', 'usersV2'),
 ];
+const reciprocalSelectionReleases = [
+  aggregateRelease('organization', 1, './organizationV1.ts', 'organizationV1'),
+  serviceRelease('users', 1, './usersV1.ts', 'usersV1'),
+];
+
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
@@ -775,6 +781,14 @@ const fixturePlacements: Readonly<
     ],
     runner: 'system',
   },
+  'selection-reciprocal': {
+    releases: reciprocalSelectionReleases,
+    runner: 'system',
+  },
+  'selection-reciprocal-retirement': {
+    releases: reciprocalSelectionReleases,
+    runner: 'system',
+  },
   'subscription-retirement': {
     releases: [
       ...profileReleases,
@@ -919,6 +933,13 @@ type IRepoBinding = {
   scriptName?: string;
 };
 
+const hostedSelectionRetirementProjects: Readonly<
+  Record<string, string | undefined>
+> = {
+  'selection-hosted-aggregate-retirement': 'selection-hosted-aggregate',
+  'selection-hosted-service-retirement': 'selection-hosted-service',
+};
+
 const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
   {
     'aggregate-adapter-failures': [
@@ -930,6 +951,8 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'aggregate-adapter-game-finished',
     ],
     'service-scheduled-admission': ['service-scheduled-wake'],
+    'selection-hosted-aggregate': ['selection-hosted-aggregate-retirement'],
+    'selection-hosted-service': ['selection-hosted-service-retirement'],
     'aggregate-history-fanout': ['aggregate-history-fanout-root'],
     'aggregate-time': [
       'aggregate-time-v2',
@@ -996,13 +1019,18 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
   if (!existsSync(configPath)) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
+  const hostedRetirementProject = hostedSelectionRetirementProjects[name];
   const placement =
     name === 'team-digest-alarm-scope'
       ? ({
           ...fixturePlacements['team-digest']!,
           runner: { aggregateName: 'team', aggregateVersion: 3 },
         } as const)
-      : fixturePlacements[name === 'team-digest-hosted' ? 'team-digest' : name];
+      : fixturePlacements[
+          name === 'team-digest-hosted'
+            ? 'team-digest'
+            : (hostedRetirementProject ?? name)
+        ];
   const pinnedAggregate =
     name === 'aggregate-adapter-failures-pinned' ||
     name === 'aggregate-adapter-failures-pinned-rebuild';
@@ -1067,7 +1095,17 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
               ? await pinnedAggregateWorkers(configPath, name)
               : await pinnedServiceWorkers(configPath, name);
         setup = fixture.setup;
-        return { main: workerMain, miniflare: fixture.miniflare };
+        return {
+          main: workerMain,
+          miniflare: fixture.miniflare,
+          ...(hostedRetirementProject
+            ? {
+                additionalExports: {
+                  HostedSelectionRegistration: 'WorkerEntrypoint',
+                },
+              }
+            : {}),
+        };
       }),
     ],
     test: {
@@ -1220,9 +1258,13 @@ async function makeFixturePlacement(
   if (externalDelivery && (!externalDeliveryOlder || !externalDeliveryNewer)) {
     throw new Error('Expected two Service releases for external delivery.');
   }
-  const hostedServiceSelection = project === 'selection-hosted-service';
+  const hostedRetirementProject = hostedSelectionRetirementProjects[project];
+  const hostedSelectionProject = hostedRetirementProject ?? project;
+  const hostedServiceSelection =
+    hostedSelectionProject === 'selection-hosted-service';
   const hostedSelectionConsumer =
-    project === 'selection-hosted-aggregate' || hostedServiceSelection
+    hostedSelectionProject === 'selection-hosted-aggregate' ||
+    hostedServiceSelection
       ? owners.find(({ release }) =>
           hostedServiceSelection
             ? 'serviceName' in release &&
@@ -1233,6 +1275,20 @@ async function makeFixturePlacement(
               release.aggregateVersion === 2,
         )
       : undefined;
+  const hostedSelectionPin =
+    hostedRetirementProject && hostedSelectionConsumer
+      ? makeHostedSelectionPins(spec).find(
+          pin =>
+            getOwnerReleaseBindingName(pin.release) ===
+            hostedSelectionConsumer.binding,
+        )
+      : undefined;
+  if (hostedRetirementProject && !hostedSelectionPin) {
+    throw new Error('Missing hosted selection consumer pin');
+  }
+  const hostedRegistrationPath = resolve(
+    'examples/team-chatroom/tests/selection-hosted/HostedSelectionRegistration.ts',
+  );
   const selectionPublisher =
     hostedSelectionConsumer &&
     (hostedServiceSelection
@@ -1274,6 +1330,9 @@ async function makeFixturePlacement(
       }),
       ...(project === 'team-digest-hosted' && {
         ZEROSPIN_HOSTED_DEPLOYMENT_KEY: 'team-digest-hosted',
+      }),
+      ...(project === 'selection-reciprocal-retirement' && {
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: 'hosted-reciprocal-retirement',
       }),
       ...(fileSessions && {
         ...fileSessions.clerk,
@@ -1412,6 +1471,8 @@ async function makeFixturePlacement(
     };
   }
   function ownerOptions(owner: (typeof owners)[number]) {
+    const hostedPin =
+      owner === hostedSelectionConsumer ? hostedSelectionPin : undefined;
     const predecessor = readPredecessorRelease(owner.spec, owner.release);
     const predecessorBinding =
       predecessor === undefined
@@ -1436,7 +1497,8 @@ async function makeFixturePlacement(
         ZEROSPIN_SYSTEM_SPEC_HASH: owner.spec.hash,
         ...fileSessions?.clerk,
         ZEROSPIN_OWNER_RELEASE: owner.release,
-        ZEROSPIN_VERSION_METADATA: { id: owner.name },
+        ZEROSPIN_VERSION_METADATA: { id: hostedPin?.versionId ?? owner.name },
+        ...(hostedPin && { ZEROSPIN_BUILD_SHA256: hostedPin.buildSha256 }),
       },
       durableObjects: {
         ...selectNamespaces(className => releaseClasses.has(className)),
@@ -1449,6 +1511,17 @@ async function makeFixturePlacement(
         ...bindSystemRepos(systemName),
       },
       serviceBindings: {
+        ...(hostedPin && {
+          ZEROSPIN_HOSTED_REGISTRATION: {
+            name: systemName,
+            entrypoint: 'HostedSelectionRegistration',
+            props: {
+              release: hostedPin.release,
+              buildSha256: hostedPin.buildSha256,
+              installationId: hostedPin.installationId,
+            },
+          },
+        }),
         ...(predecessorBinding === undefined || predecessorName === undefined
           ? {}
           : { [predecessorBinding]: predecessorName }),
@@ -1482,6 +1555,10 @@ async function makeFixturePlacement(
           release: owner.release,
           host: owner.host,
         });
+        if (hostedSelectionPin && owner === hostedSelectionConsumer) {
+          contents +=
+            "\nenv.ZEROSPIN_SYSTEM_ID = 'sys_' + env.SYSTEM_REPO.idFromName('system').toString();";
+        }
         if (owner.name === selectionPublisher?.name) {
           contents += `
             import { SelectionClock, observePublisherAlarm } from ${JSON.stringify(resolve(dirname(configPath), '../selection-hosted/SelectionClock.ts'))};
@@ -1682,7 +1759,10 @@ async function makeFixturePlacement(
       };
     }
     return {
-      setup: setupServingSystem,
+      setup: hostedSelectionPin
+        ? setupServingSystem +
+          `\nexport { HostedSelectionRegistration } from ${JSON.stringify(hostedRegistrationPath)};`
+        : setupServingSystem,
       miniflare: {
         ...rootOptions,
         workers: [...companionOwners],
@@ -1700,6 +1780,17 @@ async function makeFixturePlacement(
     dirname(configPath),
     'actorConnectionTestWorkers.ts',
   );
+  const retirementFixture = [
+    'aggregate-adapter-account-v1',
+    'aggregate-adapter-account-v2',
+    'aggregate-history-fanout',
+    'retire-release-reads',
+    'service-actor-connections',
+    'service-queries',
+  ].includes(project);
+  const retirementInitializer = resolve(
+    'packages/system-worker/tests/initializeRetirementSpec.ts',
+  );
   const systemScript = await bundleTestWorker(
     {
       contents: [
@@ -1708,10 +1799,18 @@ async function makeFixturePlacement(
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
-        selectionRecovery
-          ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
-          : project === 'service-actor-connections'
-            ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
+        retirementFixture
+          ? `
+            import { ${project === 'service-actor-connections' ? 'ActorConnectionTestSystemRepo' : 'SystemRepo'} as Catalog } from ${JSON.stringify(project === 'service-actor-connections' ? actorConnectionWorkers : resolve(systemWorker))};
+            import { initializeRetirementSpec } from ${JSON.stringify(retirementInitializer)};
+            export class SystemRepo extends Catalog {
+              initializeRetirementSpecForTest(spec) {
+                return initializeRetirementSpec(this, this.ctx.storage, spec);
+              }
+            }
+          `
+          : selectionRecovery
+            ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
             : project === 'service-replay-lifecycle'
               ? serviceReplayLifecycleCatalog(ownerReleases)
               : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,

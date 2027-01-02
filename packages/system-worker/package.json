@@ -700,6 +700,12 @@
       "types": "./InstanceWorker.d.ts",
       "default": "./dist/InstanceWorker.mjs"
     },
+    "./externalOperations/externalInvocationRead": {
+      "types": "./dist/externalOperations/externalInvocationRead.d.ts",
+      "workerd": "./src/externalOperations/externalInvocationRead.ts",
+      "import": "./src/externalOperations/externalInvocationRead.ts",
+      "default": "./src/externalOperations/externalInvocationRead.ts"
+    },
     "./externalOperations/invocationDbConfig": {
       "types": "./dist/externalOperations/invocationDbConfig.d.ts",
       "workerd": "./src/externalOperations/invocationDbConfig.ts",

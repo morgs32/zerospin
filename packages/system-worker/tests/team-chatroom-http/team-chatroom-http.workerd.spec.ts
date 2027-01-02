@@ -19,13 +19,13 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Invoke Team Chatroom's app routes against its actual release Workers.
+/* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom routes and its shared invitation model. */
 import {
   getTeamAttachment,
   uploadPersonalAsset,
 } from '../../../../examples/team-chatroom/src/server/attachments.ts';
-// oxlint-disable-next-line eslint/no-restricted-imports -- Read the same model in Team and its subscribers.
 import { teamInvitationV1 } from '../../../../examples/team-chatroom/src/zerospin/models/teamInvitationV1.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -40,6 +40,8 @@ import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVe
 import { makeCallerLifetime } from '../../src/SystemApi/makeCallerLifetime.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Invoke Team Chatroom's app routes against its actual release Workers.
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 
 import { system } from './system.ts';
 
@@ -1138,22 +1140,22 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
 });
 
 it('keeps the exact Team publisher open while Users subscribes', async () => {
-  const catalog = env.SYSTEM_REPO.getByName('system');
   const release = { aggregateName: 'team', aggregateVersion: 2 };
-  expect((await catalog.retireRelease(release)).result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release,
-      blockers: expect.arrayContaining([
-        {
-          status: 'dependency',
-          source: { serviceName: 'users', serviceVersion: 1 },
-          caller: 'invitationPublisher',
-          binding: 'subscription',
-          release,
-        },
-      ]),
+  expect(await activateReleaseRetirements([release])).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      code: 'system-spec-invalid',
+      extra: {
+        blockers: expect.arrayContaining([
+          {
+            status: 'dependency',
+            source: { serviceName: 'users', serviceVersion: 1 },
+            caller: 'invitationPublisher',
+            binding: 'subscription',
+            release,
+          },
+        ]),
+      },
     },
   });
   const aggregateId = 'protected-publisher';

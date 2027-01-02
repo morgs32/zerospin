@@ -40,12 +40,14 @@ export type IAggregateRegistryEntry<
 > = Readonly<{
   releases: RELEASES;
   scheduleDispatcher?: number;
+  retiredReleases?: readonly number[];
 }>;
 export type IServiceRegistryEntry<
   RELEASES extends IServiceRegistry = IServiceRegistry,
 > = Readonly<{
   releases: RELEASES;
   scheduleDispatcher?: number;
+  retiredReleases?: readonly number[];
 }>;
 
 export type ISystem<

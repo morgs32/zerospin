@@ -1,13 +1,14 @@
-import type { IAggregateReleaseIdentity } from '../../../aggregate/types.ts';
+import type {
+  IAggregateReleaseIdentity,
+  IAnyAggregateRelease,
+} from '../../../aggregate/types.ts';
 import { finalizeContractLineage } from '../../../contracts/make/constructContractRelease.ts';
 import { releaseContractDefinitions } from '../../../declaration/executionContracts.ts';
-import type {
-  IAggregateRegistryEntry,
-  IServiceRegistryEntry,
-  ISystem,
-} from '../../types.ts';
+import type { IAnyServiceRelease } from '../../../service/types.ts';
+import type { ISystem } from '../../types.ts';
 
 import { decodeSystemProps } from './decodeSystemProps/decodeSystemProps.ts';
+import type { IRetiredRelease } from './retired.ts';
 import { validateActorVersions } from './validateActorVersions.ts';
 import { validateAggregateContractVersions } from './validateAggregateContractVersions.ts';
 import { validateCommandOperations } from './validateCommandOperations.ts';
@@ -24,20 +25,79 @@ import {
   type ICheckedSubscriptions,
 } from './validateSubscriptions.ts';
 
-type ICheckedAggregateReleases<NAME extends string, RELEASES, SERVICES> = {
-  [V in keyof RELEASES]: ICheckedServiceApiDependencies<RELEASES[V], SERVICES> &
-    ICheckedSubscriptions<RELEASES[V], SERVICES, 'service'> & {
-      name: NAME;
-      version: V extends number ? V : never;
-      branchFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
-      rebuildFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
+export { retired } from './retired.ts';
+
+type IAuthoredOwner<RELEASE> = Readonly<{
+  releases: Readonly<Record<number, RELEASE | IRetiredRelease<RELEASE>>>;
+  scheduleDispatcher?: number;
+}>;
+
+type IUnwrappedRelease<ENTRY> =
+  ENTRY extends IRetiredRelease<infer RELEASE> ? RELEASE : ENTRY;
+
+type INormalizedRegistry<
+  REGISTRY extends Record<string, IAuthoredOwner<unknown>>,
+> = {
+  readonly [N in keyof REGISTRY]: Omit<REGISTRY[N], 'releases'> & {
+    readonly releases: {
+      readonly [V in keyof REGISTRY[N]['releases']]: IUnwrappedRelease<
+        REGISTRY[N]['releases'][V]
+      >;
     };
+    readonly scheduleDispatcher?: number;
+  } & (Extract<
+      REGISTRY[N]['releases'][keyof REGISTRY[N]['releases']],
+      IRetiredRelease<unknown>
+    > extends never
+      ? {}
+      : { readonly retiredReleases?: readonly number[] });
+};
+
+type ICheckedRegistration<ENTRY, CHECKED> =
+  ENTRY extends IRetiredRelease<unknown> ? IRetiredRelease<CHECKED> : CHECKED;
+
+type ICheckedAggregateReleases<NAME extends string, RELEASES, SERVICES> = {
+  [V in keyof RELEASES]: ICheckedRegistration<
+    RELEASES[V],
+    ICheckedServiceApiDependencies<IUnwrappedRelease<RELEASES[V]>, SERVICES> &
+      ICheckedSubscriptions<
+        IUnwrappedRelease<RELEASES[V]>,
+        SERVICES,
+        'service'
+      > & {
+        name: NAME;
+        version: V extends number ? V : never;
+        branchFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
+        rebuildFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
+      }
+  >;
+};
+
+type ICheckedServiceReleases<
+  NAME extends string,
+  RELEASES,
+  AGGREGATES,
+  SERVICES,
+> = {
+  [V in keyof RELEASES]: ICheckedRegistration<
+    RELEASES[V],
+    ICheckedServiceApiDependencies<IUnwrappedRelease<RELEASES[V]>, SERVICES> &
+      ICheckedSubscriptions<
+        IUnwrappedRelease<RELEASES[V]>,
+        AGGREGATES,
+        'aggregate'
+      > & {
+        name: NAME;
+        version: V extends number ? V : never;
+      }
+  >;
 };
 
 export function makeSystem<
   SYSTEM_NAME extends string,
-  const AGGREGATES extends Record<string, IAggregateRegistryEntry>,
-  const SERVICES extends Record<string, IServiceRegistryEntry> = {},
+  const AGGREGATES extends Record<string, IAuthoredOwner<IAnyAggregateRelease>>,
+  const SERVICES extends Record<string, IAuthoredOwner<IAnyServiceRelease>> =
+    {},
 >(props: {
   name: SYSTEM_NAME;
   aggregates: AGGREGATES & {
@@ -45,10 +105,10 @@ export function makeSystem<
       releases: ICheckedAggregateReleases<
         N,
         AGGREGATES[N]['releases'],
-        NoInfer<SERVICES>
+        INormalizedRegistry<NoInfer<SERVICES>>
       >;
     } & Record<
-      Exclude<keyof AGGREGATES[N], keyof IAggregateRegistryEntry>,
+      Exclude<keyof AGGREGATES[N], keyof IAuthoredOwner<unknown>>,
       never
     >;
   };
@@ -56,23 +116,22 @@ export function makeSystem<
     [N in keyof NoInfer<AGGREGATES> as string extends N ? never : N]?: never;
   } & {
     [N in keyof NoInfer<SERVICES> & string]: {
-      releases: {
-        [V in keyof SERVICES[N]['releases']]: ICheckedServiceApiDependencies<
-          SERVICES[N]['releases'][V],
-          NoInfer<SERVICES>
-        > &
-          ICheckedSubscriptions<
-            SERVICES[N]['releases'][V],
-            NoInfer<AGGREGATES>,
-            'aggregate'
-          > & {
-            name: N;
-            version: V extends number ? V : never;
-          };
-      };
-    } & Record<Exclude<keyof SERVICES[N], keyof IServiceRegistryEntry>, never>;
+      releases: ICheckedServiceReleases<
+        N,
+        SERVICES[N]['releases'],
+        INormalizedRegistry<NoInfer<AGGREGATES>>,
+        INormalizedRegistry<NoInfer<SERVICES>>
+      >;
+    } & Record<
+      Exclude<keyof SERVICES[N], keyof IAuthoredOwner<unknown>>,
+      never
+    >;
   };
-}): ISystem<AGGREGATES, SERVICES, SYSTEM_NAME>;
+}): ISystem<
+  INormalizedRegistry<AGGREGATES>,
+  INormalizedRegistry<SERVICES>,
+  SYSTEM_NAME
+>;
 /*
  * makeSystem validates the executable graph before makeSystemSpec projects portable
  * facts. A failed composition must leave the author's contract lineage open for

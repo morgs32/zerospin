@@ -12,7 +12,12 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { ensureZerospinError } from '@zerospin/error';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import {
+  evictDurableObject,
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -29,6 +34,10 @@ import {
   registerSystemSpecTx,
 } from '../../src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts';
 import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
+import {
+  activateReleaseRetirements,
+  makeRetirementSpec,
+} from '../activateReleaseRetirements.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { organizationV1 } from '../native-system-api/organizationV1.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
@@ -76,8 +85,8 @@ const dependency = {
   contractVersion: 1,
 };
 const blockedByApproval = {
-  _tag: 'Success',
-  success: { status: 'blocked', release: reservations, blockers: [dependency] },
+  _tag: 'Failure',
+  failure: { code: 'system-spec-invalid', extra: { blockers: [dependency] } },
 };
 
 afterEach(async () => {
@@ -95,41 +104,49 @@ it('allows Search to retire while its exact Team publisher remains executable', 
       _tag: 'Success',
     });
   }
-  expect((await catalog.retireRelease(team)).result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release: team,
-      blockers: expect.arrayContaining([
-        {
-          status: 'dependency',
-          source: search,
-          caller: 'invitationPublisher',
-          binding: 'subscription',
-          release: team,
-        },
-      ]),
+  expect(await activateReleaseRetirements([team])).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      code: 'system-spec-invalid',
+      extra: {
+        blockers: expect.arrayContaining([
+          {
+            status: 'dependency',
+            source: search,
+            caller: 'invitationPublisher',
+            binding: 'subscription',
+            release: team,
+          },
+        ]),
+      },
     },
   });
-  expect((await catalog.retireRelease(search)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: search },
-  });
+  expect(
+    await activateReleaseRetirements([search], () => {
+      const directorySpec = makeSystemSpec({ system: directory });
+      return {
+        ...directorySpec,
+        services: { search: directorySpec.services.search! },
+      };
+    }),
+  ).toMatchObject({ _tag: 'Success' });
+  await expect
+    .poll(async () => (await catalog.retireReleases([search])).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [search] },
+    });
   expect((await catalog.getExecutableOwnerSpec(team)).result).toMatchObject({
     _tag: 'Success',
     success: { hash: expect.any(String) },
   });
 });
 
-it('observes a new extension committed during Chain inspection and keeps its pin until the caller retires', async () => {
+it('rejects a new extension while the retiring release awaits Chain inspection', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const systemId = getInstanceSystemId();
-  const pin = {
-    systemId,
-    release: eventsV1Release,
-    specHash: withEvents.hash,
-    versionId: 'events-v1-worker',
-  };
   expect(
     (await catalog.registerSystemSpec({ spec: original })).result._tag,
   ).toBe('Success');
@@ -157,62 +174,47 @@ it('observes a new extension committed during Chain inspection and keeps its pin
       return result;
     },
   );
-  const retirement = catalog.retireRelease(reservations);
+  expect((await activateReleaseRetirements([reservations]))._tag).toBe(
+    'Success',
+  );
+  const status = async () =>
+    (await catalog.retireReleases([reservations])).result;
   try {
     await expect
-      .poll(() => inspected?.result)
+      .poll(
+        async () => {
+          await runDurableObjectAlarm(catalog);
+          return inspected?.result;
+        },
+        { timeout: 10_000 },
+      )
       .toMatchObject({
         _tag: 'Success',
         success: { work: [] },
       });
+    expect(await status()).toEqual({
+      _tag: 'Success',
+      success: { status: 'retiring', releases: [reservations] },
+    });
     expect(
       (
         await catalog.registerSystemSpec({
-          spec: withEvents,
-          ownerReleases: [pin],
+          spec: makeRetirementSpec(withEvents, [reservations]),
         })
-      ).result._tag,
-    ).toBe('Success');
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'owner-release-retired', extra: dependency },
+    });
   } finally {
     resume.resolve();
   }
-  expect((await retirement).result).toEqual(blockedByApproval);
-
   await evictDurableObject(catalog);
-  // Neither upgrading nor omitting Events retires its older accepted release.
-  for (const spec of [updated, original]) {
-    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
-      'Success',
-    );
-    expect((await catalog.retireRelease(reservations)).result).toEqual(
-      blockedByApproval,
-    );
-  }
-  for (const release of [eventsV1Release, reservations]) {
-    expect((await catalog.retireRelease(release)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release },
-    });
-  }
-  expect((await catalog.retireRelease(reservationsV2Release)).result).toEqual({
+  await expect.poll(status, { timeout: 5_000 }).toEqual({
     _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release: reservationsV2Release,
-      blockers: [
-        {
-          ...dependency,
-          source: { serviceName: 'events', serviceVersion: 2 },
-          release: reservationsV2Release,
-        },
-      ],
-    },
+    success: { status: 'retired', releases: [reservations] },
   });
-  expect((await catalog.preflightDeployment(updated)).result).toMatchObject({
-    _tag: 'Success',
-    success: { acceptedOwnerReleases: [pin] },
-  });
-});
+}, 20_000);
 
 it('keeps the Events v1 extension pin when the catalog first accepts Reservations v2', async () => {
   const catalog = exports.SystemRepo.getByName('system');
@@ -228,22 +230,22 @@ it('keeps the Events v1 extension pin when the catalog first accepts Reservation
     _tag: 'Success',
     success: null,
   });
-  expect((await catalog.retireRelease(reservations)).result).toEqual(
-    blockedByApproval,
-  );
+  expect(
+    await activateReleaseRetirements([reservations], () => withEvents),
+  ).toMatchObject(blockedByApproval);
 
   expect(
-    (await catalog.registerSystemSpec({ spec: withEvents })).result._tag,
+    (await catalog.registerSystemSpec({ spec: updated })).result._tag,
   ).toBe('Success');
   expect(
     (await catalog.getAcceptedSystemSpec(reservationsV2Release)).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { hash: withEvents.hash },
+    success: { hash: updated.hash },
   });
-  expect((await catalog.retireRelease(reservations)).result).toEqual(
-    blockedByApproval,
-  );
+  expect(
+    await activateReleaseRetirements([reservations], () => withEvents),
+  ).toMatchObject(blockedByApproval);
 
   // The later catalog omits both Services, including their V1 releases.
   const omitted = makeSystemSpec({
@@ -252,9 +254,9 @@ it('keeps the Events v1 extension pin when the catalog first accepts Reservation
   expect(
     (await catalog.registerSystemSpec({ spec: omitted })).result._tag,
   ).toBe('Success');
-  expect((await catalog.retireRelease(reservations)).result).toEqual(
-    blockedByApproval,
-  );
+  expect(
+    await activateReleaseRetirements([reservations], () => withEvents),
+  ).toMatchObject(blockedByApproval);
 });
 
 it('rejects an extension whose destination retires between deployment preflight and catalog acceptance', async () => {
@@ -265,24 +267,32 @@ it('rejects an extension whose destination retires between deployment preflight 
   expect((await catalog.preflightDeployment(withEvents)).result._tag).toBe(
     'Success',
   );
-  expect((await catalog.retireRelease(reservations)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: reservations },
-  });
+  expect((await activateReleaseRetirements([reservations]))._tag).toBe(
+    'Success',
+  );
+  await expect
+    .poll(async () => (await catalog.retireReleases([reservations])).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [reservations] },
+    });
   const rejection = {
     _tag: 'Failure',
     failure: { code: 'owner-release-retired', extra: dependency },
   };
+  const conflicting = makeRetirementSpec(withEvents, [reservations]);
   expect(
-    (await catalog.registerSystemSpec({ spec: withEvents })).result,
+    (await catalog.registerSystemSpec({ spec: conflicting })).result,
   ).toMatchObject(rejection);
-  expect((await catalog.preflightDeployment(withEvents)).result).toMatchObject(
+  expect((await catalog.preflightDeployment(conflicting)).result).toMatchObject(
     rejection,
   );
   expect(await catalog.hasAcceptedSystemSpec(withEvents.hash)).toBe(false);
   expect((await catalog.getAcceptedSystemSpec()).result).toMatchObject({
     _tag: 'Success',
-    success: { hash: original.hash },
+    success: { hash: makeRetirementSpec(original, [reservations]).hash },
   });
 });
 
@@ -349,23 +359,49 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
         ...candidate,
       }),
     ).toEqual({ status: 'ready' });
-    expect((await instance.retireRelease(reservations)).result).toEqual(
-      blockedByApproval,
-    );
+    const marked = makeRetirementSpec(original, [reservations]);
+    const retirementCandidate = { spec: marked, modules: installed };
+    expect(
+      await execute({ action: 'inspect', ...retirementCandidate }),
+    ).toMatchObject({
+      status: 'incompatible',
+      reason: expect.stringContaining(
+        'events@1 requires Service reservations@1',
+      ),
+    });
     await execute({
       ...attempt,
       action: 'fail',
       reason: 'Provider rejected the upload.',
     });
     // 3. Retirement makes a retry incompatible at read-only inspection.
-    expect((await instance.retireRelease(reservations)).result).toMatchObject({
-      success: { status: 'retired' },
+    const retirement = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+    expect(
+      await execute({
+        action: 'begin',
+        ...retirement,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        ...retirementCandidate,
+      }),
+    ).toEqual({ status: 'ready' });
+    expect(
+      await execute({ action: 'commit', ...retirement, pins }),
+    ).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 3,
     });
-    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+    expect(
+      (await instance.retireReleases([reservations])).result,
+    ).toMatchObject({
+      success: { status: 'retiring', releases: [reservations] },
+    });
+    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
     const before = await execute({ action: 'read' });
     const failure = await execute({
       action: 'inspect',
       ...candidate,
+      spec: makeRetirementSpec(withEvents, [reservations]),
     });
     expect(failure).toMatchObject({
       status: 'incompatible',
@@ -396,31 +432,34 @@ it('identifies both the external contract and the exact Service API method it re
   expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
   );
-  expect((await catalog.retireRelease(reservations)).result).toEqual({
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release: reservations,
-      blockers: [
-        {
-          status: 'dependency',
-          source: caller,
-          caller: 'countReservations',
-          binding: 'read',
-          release: reservations,
-          method: 'countReservations',
-        },
-      ],
+  expect(await activateReleaseRetirements([reservations])).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      code: 'system-spec-invalid',
+      extra: {
+        blockers: [
+          {
+            status: 'dependency',
+            source: caller,
+            caller: 'countReservations',
+            binding: 'read',
+            release: reservations,
+            method: 'countReservations',
+          },
+        ],
+      },
     },
   });
-  expect((await catalog.retireRelease(caller)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: caller },
-  });
-  expect((await catalog.retireRelease(reservations)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: reservations },
-  });
+  const releases = [caller, reservations];
+  expect((await activateReleaseRetirements(releases))._tag).toBe('Success');
+  await expect
+    .poll(async () => (await catalog.retireReleases(releases)).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases },
+    });
 });
 
 it('keeps an idle authorize provider pinned until the older caller retires', async () => {
@@ -478,26 +517,32 @@ it('keeps an idle authorize provider pinned until the older caller retires', asy
       'Success',
     );
   }
-  expect((await catalog.retireRelease(provider)).result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      status: 'blocked',
-      blockers: ['accountSummary', 'countReservations'].map(method => ({
-        status: 'dependency',
-        source,
-        caller: 'viewer.authorize.membership',
-        binding: 'read',
-        release: provider,
-        method,
-      })),
+  expect(await activateReleaseRetirements([provider])).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      code: 'system-spec-invalid',
+      extra: {
+        blockers: ['accountSummary', 'countReservations'].map(method => ({
+          status: 'dependency',
+          source,
+          caller: 'viewer.authorize.membership',
+          binding: 'read',
+          release: provider,
+          method,
+        })),
+      },
     },
   });
-  for (const release of [source, provider]) {
-    expect((await catalog.retireRelease(release)).result).toEqual({
+  const releases = [provider, source];
+  expect((await activateReleaseRetirements(releases))._tag).toBe('Success');
+  await expect
+    .poll(async () => (await catalog.retireReleases(releases)).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
       _tag: 'Success',
-      success: { status: 'retired', release },
+      success: { status: 'retired', releases },
     });
-  }
 });
 
 function spec(
@@ -561,17 +606,27 @@ it.each([
     expect(
       (await catalog.registerSystemSpec({ spec: reserved })).result._tag,
     ).toBe('Success');
-    expect((await catalog.retireRelease(release)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release },
-    });
+    expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+    await expect
+      .poll(async () => (await catalog.retireReleases([release])).result, {
+        timeout: 5_000,
+      })
+      .toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', releases: [release] },
+      });
     expect(
       (await catalog.registerSystemSpec({ spec: empty })).result._tag,
     ).toBe('Success');
     // Prune the snapshot which first declared the name while the empty snapshot serves.
     await runInDurableObject(catalog, repo => {
       const snapshots = systemRepoDbConfig.schema.acceptedSystemSpecs;
-      repo.db.delete(snapshots).where(eq(snapshots.hash, reserved.hash)).run();
+      for (const hash of [
+        reserved.hash,
+        makeRetirementSpec(reserved, [release]).hash,
+      ]) {
+        repo.db.delete(snapshots).where(eq(snapshots.hash, hash)).run();
+      }
     });
     const rejection = {
       _tag: 'Failure',

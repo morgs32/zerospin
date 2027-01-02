@@ -8,7 +8,12 @@ import {
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getServiceSelectionBindings } from '@zerospin/core/system/selectionSubscriptions';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import type { ISystemSpec } from '@zerospin/core/system/types';
+import {
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, assert, expect, it, vi } from 'vitest';
@@ -21,7 +26,6 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts';
-import { pendingHostedAttemptPrefix } from '../../../../packages/system-worker/src/SystemRepo/hostedPlacement.ts';
 import {
   initializeInstanceSelections,
   subscribeServiceSelection,
@@ -31,6 +35,11 @@ import { authorizeSelectionEnrollment } from '../../../../packages/system-worker
 import { selectionReadinessKey } from '../../../../packages/system-worker/src/SystemRepo/selectionReadiness.ts';
 import { SystemRepo } from '../../../../packages/system-worker/src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
+import {
+  activateReleaseRetirements,
+  initializeRetirementSpec,
+  makeRetirementSpec,
+} from '../../../../packages/system-worker/tests/activateReleaseRetirements.ts';
 import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-lifecycle/readRepoStorage.ts';
 import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -94,6 +103,22 @@ function makeFixturePin(module: {
     versionId: getOwnerReleaseWorkerName('test-system', release),
     namespaceIds: { Repo: 'owner' },
   };
+}
+
+async function activateFixtureRetirements(
+  repo: SystemRepo,
+  storage: DurableObjectStorage,
+  releases: readonly IOwnerRelease[],
+  base?: ISystemSpec,
+) {
+  const current = (await repo.getAcceptedSystemSpec()).result;
+  assert(current._tag === 'Success' && current.success);
+  const candidate = makeRetirementSpec(base ?? current.success, releases);
+  const { result } = await repo.registerSystemSpec({ spec: candidate });
+  if (result._tag === 'Success') {
+    await initializeRetirementSpec(repo, storage, candidate);
+  }
+  return result;
 }
 
 function hostedFixture(state: DurableObjectState) {
@@ -329,22 +354,30 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
     });
     expect(Array.from(storage.kv.list({ prefix: 'releaseUse/' }))).toEqual([]);
     const unpinned = { ...users, serviceVersion: 2 };
-    expect((await repo.retireRelease(unpinned)).result).toEqual({
+    expect(
+      await activateFixtureRetirements(repo, storage, [unpinned]),
+    ).toMatchObject({ _tag: 'Success' });
+    await repo.alarm();
+    expect((await repo.retireReleases([unpinned])).result).toEqual({
       _tag: 'Success',
-      success: { status: 'retired', release: unpinned },
+      success: { status: 'retired', releases: [unpinned] },
     });
-    expect((await repo.retireRelease(users)).result).toEqual({
-      _tag: 'Success',
-      success: {
-        status: 'blocked',
-        release: users,
-        blockers: [organization, branch].map(source => ({
-          status: 'dependency',
-          source,
-          caller: 'memberProfilePublisher',
-          binding: 'subscription',
-          release: users,
-        })),
+    expect(
+      await activateFixtureRetirements(repo, storage, [users]),
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        extra: {
+          blockers: expect.arrayContaining(
+            [organization, branch].map(source => ({
+              status: 'dependency',
+              source,
+              caller: 'memberProfilePublisher',
+              binding: 'subscription',
+              release: users,
+            })),
+          ),
+        },
       },
     });
   });
@@ -367,11 +400,26 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
   expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alice' }]);
 
   // 3 — Retire the consumers before the publisher.
-  for (const release of [branch, organization]) {
-    expect((await catalog.retireRelease(release)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release },
-    });
+  const present = makeRetirementSpec(
+    { ...spec, services: publisherOnly.services },
+    [{ ...users, serviceVersion: 2 }],
+  );
+  for (const [release, retained] of [
+    [branch, [branch]],
+    [organization, [branch, organization]],
+  ] as const) {
+    expect(
+      await activateReleaseRetirements(retained, () => present),
+    ).toMatchObject({ _tag: 'Success' });
+    await expect
+      .poll(async () => {
+        await runDurableObjectAlarm(catalog);
+        return (await catalog.retireReleases([release])).result;
+      })
+      .toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', releases: [release] },
+      });
   }
   expect(
     await Effect.runPromise(
@@ -387,10 +435,18 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
   ).toMatchObject({ _tag: 'Success' });
   expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alicia' }]);
 
-  expect((await catalog.retireRelease(users)).result).toEqual({
+  expect(await activateReleaseRetirements([users])).toMatchObject({
     _tag: 'Success',
-    success: { status: 'retired', release: users },
   });
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([users])).result;
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [users] },
+    });
 });
 
 /**
@@ -466,19 +522,21 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
       ]);
 
       // 2 — Fence new application reads and require provenance for private drain work.
-      const retirement = await withEnv(routing, () =>
-        repo.retireRelease(organization),
-      );
-      expect(retirement).toMatchObject({
+      expect(
+        await activateFixtureRetirements(repo, storage, [organization]),
+      ).toMatchObject({ _tag: 'Success' });
+      expect((await repo.retireReleases([organization])).result).toEqual({
+        _tag: 'Success',
+        success: { status: 'retiring', releases: [organization] },
+      });
+      expect(
+        await withEnv(routing, () => repo.reconcileReleaseUse(organization)),
+      ).toMatchObject({
         result: {
           _tag: 'Success',
-          success: {
-            status: 'blocked',
-            release: organization,
-            blockers: [
-              { status: 'active', reads: [{ method: 'profiles', count: 1 }] },
-            ],
-          },
+          success: [
+            { status: 'active', reads: [{ method: 'profiles', count: 1 }] },
+          ],
         },
       });
       const chain = Effect.runSync(
@@ -499,9 +557,9 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
         durableObjectId: chain.id.toString(),
         registrationId: crypto.randomUUID(),
       } as const;
-      expect((await repo.registerChainDrain(registration)).result._tag).toBe(
-        'Success',
-      );
+      expect(
+        (await repo.registerChainDrain(registration, organization)).result._tag,
+      ).toBe('Success');
       expect(
         (
           await chain.admitFromAggregateChain({
@@ -549,10 +607,15 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
 
     // 3 — Finish the admitted read and retire the release.
     expect(await first).toEqual({ _tag: 'Success', success: ['first read'] });
-    expect((await repo.retireRelease(organization)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release: organization },
-    });
+    await expect
+      .poll(async () => {
+        await withEnv(routing, () => repo.alarm());
+        return (await repo.retireReleases([organization])).result;
+      })
+      .toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', releases: [organization] },
+      });
   });
 });
 
@@ -579,10 +642,15 @@ it('settles an admitted Aggregate external continuation while its release is fen
     ).result._tag,
   ).toBe('Success');
   expect((await catalog.initialize()).result._tag).toBe('Success');
-  expect((await catalog.retireRelease(organization)).result).toMatchObject({
+  expect(await activateReleaseRetirements([organization])).toMatchObject({
     _tag: 'Success',
-    success: { status: 'retired' },
   });
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([organization])).result;
+    })
+    .toMatchObject({ _tag: 'Success', success: { status: 'retired' } });
 
   const chain = Effect.runSync(
     AggregateChain.getRepo({
@@ -635,39 +703,37 @@ it('settles an admitted Aggregate external continuation while its release is fen
     expect(submission.command.commandName).toBe('recordDrain');
 
     // 2 — Close new application admission and refuse mismatched continuation evidence.
-    expect((await catalog.retireRelease(branch)).result).toMatchObject({
+    expect(await activateReleaseRetirements([branch])).toMatchObject({
       _tag: 'Success',
-      success: {
-        status: 'blocked',
-        release: branch,
-        blockers: expect.arrayContaining([
-          expect.objectContaining({
-            status: 'active',
-            work: expect.arrayContaining([
-              expect.objectContaining({ parentCommandId, operationIndex }),
-            ]),
-          }),
-        ]),
-      },
+    });
+    expect((await catalog.retireReleases([branch])).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retiring', releases: [branch] },
+    });
+    expect((await catalog.reconcileReleaseUse(branch)).result).toMatchObject({
+      _tag: 'Success',
+      success: [
+        expect.objectContaining({
+          status: 'active',
+          work: expect.arrayContaining([
+            expect.objectContaining({ parentCommandId, operationIndex }),
+          ]),
+        }),
+      ],
     });
     expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'owner-release-retired' },
     });
-    // The publisher can admit the subscription end while the original work drains.
-    await expect
-      .poll(
-        async () =>
-          (
-            await chain.getAggregateCommand({
-              aggregateIndex: parentAggregateIndex + 1,
-            })
-          ).result,
-      )
-      .toMatchObject({
-        _tag: 'Success',
-        success: { commandName: 'endSubscription' },
-      });
+    // The admitted continuation keeps the subscription live until it settles.
+    await runDurableObjectAlarm(catalog);
+    expect(
+      (
+        await chain.getAggregateCommand({
+          aggregateIndex: parentAggregateIndex + 1,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: null });
     // The assignment exists, but only the matching parent can authorize it.
     const mismatched = await chain.admitExternalContinuation({
       ...submission,
@@ -689,7 +755,7 @@ it('settles an admitted Aggregate external continuation while its release is fen
   }
 
   // 3 — Resume the original continuation and verify its retained outcome.
-  const aggregateIndex = submission.parentAggregateIndex + 2;
+  const aggregateIndex = submission.parentAggregateIndex + 1;
   await expect.poll(() => completed).toBeDefined();
   expect(completed?.result).toEqual({
     _tag: 'Success',
@@ -715,15 +781,21 @@ it('settles an admitted Aggregate external continuation while its release is fen
     success: { aggregateIndex },
   });
   await expect
-    .poll(async () => (await catalog.retireRelease(branch)).result)
+    .poll(async () => {
+      await runDurableObjectAlarm(catalog);
+      return (await catalog.retireReleases([branch])).result;
+    })
     .toEqual({
       _tag: 'Success',
-      success: { status: 'retired', release: branch },
+      success: { status: 'retired', releases: [branch] },
     });
   expect(
     (await chain.getAggregateCommand({ aggregateIndex: aggregateIndex + 1 }))
       .result,
-  ).toEqual({ _tag: 'Success', success: null });
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { commandName: 'endSubscription' },
+  });
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
@@ -740,11 +812,9 @@ it('serializes the two sibling fences before the last shared stream can stop', a
   const binding = getOwnerReleaseBindingName(users);
   const owner = env[binding];
   assert(owner);
-  const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const stop = vi.fn<typeof owner.stopServiceSelection>(async (key, input) => {
     if (input.keepStream) {
-      entered.resolve();
       await resume.promise;
     }
     return owner.stopServiceSelection(key, input);
@@ -777,57 +847,52 @@ it('serializes the two sibling fences before the last shared stream can stop', a
     expect((await repo.initialize()).result._tag).toBe('Success');
 
     // 1 — Hold the first sibling retirement at its shared stream.
-    const first = Promise.resolve(
-      withEnv(routing, () => repo.retireRelease(organization)),
-    );
+    expect(
+      await activateFixtureRetirements(repo, storage, [organization]),
+    ).toMatchObject({ _tag: 'Success' });
+    await withEnv(routing, () => repo.alarm());
     try {
-      // 2 — Fence the second sibling and keep the publisher protected.
-      await Promise.race([
-        entered.promise,
-        first.then(result =>
-          expect.fail(
-            `Retirement returned before the stop was held: ${JSON.stringify(result)}`,
-          ),
-        ),
-      ]);
+      await expect
+        .poll(() => stop.mock.calls.map(([, input]) => input.keepStream))
+        .toEqual([true]);
+      // 2 — The second sibling closes, but cannot stop the stream early.
       expect(
-        await withEnv(routing, () => repo.retireRelease(branch)),
-      ).toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: {
-            status: 'blocked',
-            release: branch,
-            blockers: [{ status: 'selection-stop-pending' }],
-          },
-        },
+        await activateFixtureRetirements(repo, storage, [branch]),
+      ).toMatchObject({ _tag: 'Success' });
+      expect((await repo.retireReleases([branch])).result).toEqual({
+        _tag: 'Success',
+        success: { status: 'retiring', releases: [branch] },
       });
       expect(stop).toHaveBeenCalledTimes(1);
-      expect((await repo.retireRelease(users)).result).toMatchObject({
-        _tag: 'Success',
-        success: { status: 'blocked', release: users },
+      expect(
+        await activateFixtureRetirements(repo, storage, [users]),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: {
+          message: 'The marked releases overlap an existing retirement group.',
+        },
       });
     } finally {
       resume.resolve();
     }
 
     // 3 — Allow the last stop after the earlier retirement settles.
-    expect(await first).toMatchObject({
-      result: {
-        _tag: 'Success',
-        success: { status: 'retired', release: organization },
-      },
-    });
     await expect
-      .poll(
-        async () => await withEnv(routing, () => repo.retireRelease(branch)),
-      )
-      .toMatchObject({
-        result: {
+      .poll(async () => {
+        await withEnv(routing, () => repo.alarm());
+        const results = await Promise.all([
+          repo.retireReleases([organization]),
+          repo.retireReleases([branch]),
+        ]);
+        return results.map(({ result }) => result);
+      })
+      .toEqual([
+        {
           _tag: 'Success',
-          success: { status: 'retired', release: branch },
+          success: { status: 'retired', releases: [organization] },
         },
-      });
+        { _tag: 'Success', success: { status: 'retired', releases: [branch] } },
+      ]);
     expect(
       stop.mock.calls.slice(1).map(([, request]) => request.keepStream),
     ).not.toContain(true);
@@ -875,8 +940,10 @@ it('revokes a first-use enrollment delayed before its Aggregate exists', async (
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
-    expect((await repo.retireRelease(branch)).result._tag).toBe('Success');
-    expect((await repo.initialize()).result._tag).toBe('Success');
+    expect(
+      await activateFixtureRetirements(repo, storage, [branch]),
+    ).toMatchObject({ _tag: 'Success' });
+    await repo.alarm();
 
     const aggregateId = 'acme';
     const unopened = { _tag: 'Success', success: false };
@@ -906,13 +973,19 @@ it('revokes a first-use enrollment delayed before its Aggregate exists', async (
         ).result,
       ).toEqual(unopened);
       expect(
-        await withEnv(routing, () => repo.retireRelease(organization)),
-      ).toMatchObject({
-        result: {
+        await withEnv(routing, () =>
+          activateFixtureRetirements(repo, storage, [organization]),
+        ),
+      ).toMatchObject({ _tag: 'Success' });
+      await expect
+        .poll(async () => {
+          await withEnv(routing, () => repo.alarm());
+          return (await repo.retireReleases([organization])).result;
+        })
+        .toEqual({
           _tag: 'Success',
-          success: { status: 'retired', release: organization },
-        },
-      });
+          success: { status: 'retired', releases: [organization] },
+        });
       expect(stop).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining(users),
         expect.objectContaining({
@@ -1026,8 +1099,6 @@ function mixedDependencyCandidates() {
     ...mismatchedPinBody,
     hash: hashSystemSpec(mismatchedPinBody),
   };
-  const cycle =
-    'Executable release dependency cycle: Aggregate organization@3 -[subscription]-> Service users@2 -[read]-> Aggregate organization@3.';
   return {
     aggregateV3,
     usersV3,
@@ -1036,91 +1107,66 @@ function mixedDependencyCandidates() {
     pendingSpec,
     readOnly,
     mismatchedPin,
-    cycle,
   };
 }
 
-/**
- * 1. Activate the incumbent and test the candidate graph.
- * 2. Use a pending attempt to close the mixed dependency cycle.
- * 3. Verify the refusal and serving catalog after eviction.
- * 4. Exercise the serving publisher after the refused deployment.
- */
-it('refuses a mixed subscription and authored read cycle before changing the hosted catalog', async () => {
+it('inspects mixed dependencies through candidate, pending and omitted executable releases', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const {
+    aggregateV3,
     usersV3,
     mixedModules,
     cyclic,
-    pendingSpec,
     readOnly,
     mismatchedPin,
-    cycle,
   } = mixedDependencyCandidates();
-  const cycleAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
   const pendingAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
-  const cycleBegin = {
+  const pendingBegin = {
     ...begin,
-    ...cycleAttempt,
+    ...pendingAttempt,
     expectedServingOrder: 1,
     expectedCatalogOrder: 1,
-    spec: readOnly,
+    spec: cyclic,
     modules: mixedModules,
   };
-  const servingBefore = await runInDurableObject(catalog, async (_, state) => {
+  const candidatePins = [
+    ...pins,
+    ...mixedModules.slice(modules.length).map(makeFixturePin),
+  ];
+
+  await runInDurableObject(catalog, async (_, state) => {
     const { repo, deploy, catalogFixture } = hostedFixture(state);
 
-    // 1 — Activate the incumbent and test the candidate graph.
     expect(await deploy(begin)).toEqual({ status: 'ready' });
     expect(
       await hostedDeployment({
         ...catalogFixture,
         command: decodeHostedDeployment(commit),
       }),
-    ).toMatchObject({
-      outcome: 'activated',
+    ).toMatchObject({ outcome: 'activated' });
+
+    const before = readRepoStorage(state.storage);
+    const alarmBefore = await state.storage.getAlarm();
+    expect(
+      await deploy({ action: 'inspect', spec: cyclic, modules: mixedModules }),
+    ).toMatchObject({ status: 'inspected' });
+    expect((await repo.preflightDeployment(cyclic)).result).toMatchObject({
+      _tag: 'Success',
     });
-    // Both proposed releases are new. Without the pending subscription edge,
-    // the same authored return candidate must pass preflight.
+    expect(readRepoStorage(state.storage)).toEqual(before);
+    expect(await state.storage.getAlarm()).toBe(alarmBefore);
+
+    // An already-pending attempt can inspect and retry the same pinned graph.
+    expect(await deploy(pendingBegin)).toEqual({ status: 'ready' });
+    const withPending = readRepoStorage(state.storage);
+    const servingBefore = await deploy({ action: 'read' });
     expect(
       await deploy({
         action: 'inspect',
-        spec: cycleBegin.spec,
-        modules: cycleBegin.modules,
-      }),
-    ).toMatchObject({ status: 'inspected' });
-    const storage = readRepoStorage(state.storage);
-    const servingBefore = await deploy({ action: 'read' });
-    expect(
-      await deploy({ action: 'inspect', spec: cyclic, modules: mixedModules }),
-    ).toMatchObject({
-      status: 'incompatible',
-      reason: cycle,
-    });
-    expect((await repo.preflightDeployment(cyclic)).result).toMatchObject({
-      _tag: 'Failure',
-      failure: {
-        code: 'system-spec-invalid',
-        message: cycle,
-      },
-    });
-    expect(readRepoStorage(state.storage)).toEqual(storage);
-    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
-
-    // 2 — Use a pending attempt to close the mixed dependency cycle.
-    // Neither declaration forms a cycle alone. The pending attempt supplies the
-    // subscription edge; the next candidate supplies the authored return edge.
-    expect(
-      await deploy({
-        ...begin,
-        ...pendingAttempt,
-        expectedServingOrder: 1,
-        expectedCatalogOrder: 1,
-        spec: pendingSpec,
+        spec: cyclic,
         modules: mixedModules,
       }),
-    ).toMatchObject({ status: 'ready' });
-    const withPending = readRepoStorage(state.storage);
+    ).toMatchObject({ status: 'inspected' });
     expect(
       await deploy({
         action: 'inspect',
@@ -1131,175 +1177,22 @@ it('refuses a mixed subscription and authored read cycle before changing the hos
         ],
       }),
     ).toMatchObject({ status: 'inspected' });
-    expect(
-      await deploy({
-        action: 'inspect',
-        spec: readOnly,
-        modules: mixedModules,
-      }),
-    ).toMatchObject({ status: 'incompatible', reason: cycle });
     expect(readRepoStorage(state.storage)).toEqual(withPending);
     expect(await deploy({ action: 'read' })).toEqual(servingBefore);
-    return servingBefore;
-  });
-
-  // 3 — Verify the refusal and serving catalog after eviction.
-  await evictDurableObject(catalog);
-  await runInDurableObject(catalog, async (_, state) => {
-    const { repo, deploy } = hostedFixture(state);
-    const withPending = readRepoStorage(state.storage);
-    const alarm = await state.storage.getAlarm();
-    expect(await deploy(cycleBegin)).toEqual({
-      status: 'incompatible',
-      reason: cycle,
-    });
-    expect(await deploy({ action: 'receipt', ...cycleAttempt })).toEqual({
-      status: 'pending',
-    });
-    expect(readRepoStorage(state.storage)).toEqual(withPending);
-    expect(await state.storage.getAlarm()).toBe(alarm);
-    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
-    expect(await deploy({ action: 'receipt', ...attempt })).toMatchObject({
-      status: 'complete',
-      outcome: 'activated',
-      servingOrder: 1,
-    });
-    expect(
-      await deploy({
-        ...begin,
-        ...pendingAttempt,
-        expectedServingOrder: 1,
-        expectedCatalogOrder: 1,
-        spec: pendingSpec,
-        modules: mixedModules,
-      }),
-    ).toEqual({ status: 'ready' });
-    expect((await repo.getExecutableOwnerSpec(users)).result).toMatchObject({
-      _tag: 'Success',
-      success: { hash: spec.hash },
-    });
-  });
-
-  const publisher = system.services.users.releases[1];
-
-  // 4 — Exercise the serving publisher after the refused deployment.
-  const api = getNativeSystemApi(systemId);
-  const read = api.executeServiceQuery({
-    ...users,
-    query: makeQueryDbVersion(publisher).findMany(publisher.models.profile),
-  });
-  expect(await Effect.runPromise(read)).toEqual([]);
-  expect(
-    await Effect.runPromise(
-      api.executeServiceCommand(publisher, {
-        contractName: 'saveProfile',
-        payload: { userId: 'alice', organizationId: 'acme', username: 'Alice' },
-      }),
-    ),
-  ).toMatchObject({ _tag: 'Success' });
-  expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alice' }]);
-});
-
-/**
- * 1. Activate the incumbent and prepare a valid candidate.
- * 2. Change the graph while acceptance arms recovery.
- * 3. Omit the retained release and verify that its executable dependency still applies.
- */
-it('rechecks a changed dependency graph at guarded hosted acceptance and keeps omitted releases executable', async () => {
-  const catalog = exports.SystemRepo.getByName('system');
-  const { aggregateV3, mixedModules, pendingSpec, readOnly, cycle } =
-    mixedDependencyCandidates();
-  const pendingAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
-  const returnAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
-  const expectedOrders = { expectedServingOrder: 1, expectedCatalogOrder: 1 };
-  const pendingBegin = {
-    ...begin,
-    ...pendingAttempt,
-    ...expectedOrders,
-    spec: pendingSpec,
-    modules: mixedModules,
-  };
-  const returnBegin = {
-    ...begin,
-    ...returnAttempt,
-    ...expectedOrders,
-    spec: readOnly,
-    modules: mixedModules,
-  };
-  const candidatePins = [
-    ...pins,
-    ...mixedModules.slice(modules.length).map(makeFixturePin),
-  ];
-  const pendingCommit = {
-    action: 'commit',
-    ...pendingAttempt,
-    pins: candidatePins,
-  };
-
-  await runInDurableObject(catalog, async (_, state) => {
-    const { repo, deploy, alarm, catalogFixture } = hostedFixture(state);
-
-    // 1 — Activate the incumbent and prepare a valid candidate.
-    expect(await deploy(begin)).toEqual({ status: 'ready' });
-    expect(
-      await hostedDeployment({
-        ...catalogFixture,
-        command: decodeHostedDeployment(commit),
-      }),
-    ).toMatchObject({
-      outcome: 'activated',
-    });
     expect(await deploy(pendingBegin)).toEqual({ status: 'ready' });
-    expect(
-      await deploy({
-        action: 'inspect',
-        spec: pendingSpec,
-        modules: mixedModules,
-      }),
-    ).toMatchObject({ status: 'inspected' });
-
-    const servingBefore = await deploy({ action: 'read' });
-    const returnKey = pendingHostedAttemptPrefix + returnAttempt.attemptId;
-    let injected: ReturnType<typeof readRepoStorage> | undefined;
-
-    // 2 — Change the graph while acceptance arms recovery.
-    // Inject a separately valid pending declaration while the acceptance gate
-    // arms recovery. The earlier checks have already seen the acyclic graph.
-    alarm.mockImplementationOnce(async () => {
-      state.storage.kv.put(returnKey, returnBegin);
-      injected = readRepoStorage(state.storage);
-    });
-    await expect(deploy(pendingCommit)).rejects.toThrow(cycle);
-    expect(alarm).toHaveBeenCalledTimes(1);
-    expect(state.storage.kv.get(returnKey)).toEqual(returnBegin);
-    expect(readRepoStorage(state.storage)).toEqual(injected);
-    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
-    expect(await deploy({ action: 'receipt', ...pendingAttempt })).toEqual({
-      status: 'pending',
-    });
-
-    // The injected declaration has a pending identity. Its exact retry settles
-    // through the ordinary failure receipt and releases its dependency edge.
-    const refused = await deploy(returnBegin);
-    expect(refused).toMatchObject({
-      status: 'complete',
-      outcome: 'failed',
-      reason: cycle,
-    });
-    expect(await deploy({ action: 'receipt', ...returnAttempt })).toEqual(
-      refused,
-    );
-    expect(await deploy(returnBegin)).toEqual(refused);
 
     expect(
       await hostedDeployment({
         ...catalogFixture,
-        command: decodeHostedDeployment(pendingCommit),
+        command: decodeHostedDeployment({
+          action: 'commit',
+          ...pendingAttempt,
+          pins: candidatePins,
+        }),
       }),
     ).toMatchObject({ outcome: 'activated', servingOrder: 2 });
 
-    // 3 — Omit the retained release and verify that its executable dependency still applies.
-    const omitAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+    const omitAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
     expect(
       await deploy({
         ...begin,
@@ -1313,49 +1206,126 @@ it('rechecks a changed dependency graph at guarded hosted acceptance and keeps o
         ...catalogFixture,
         command: decodeHostedDeployment({ ...commit, ...omitAttempt }),
       }),
-    ).toMatchObject({ outcome: 'activated', servingOrder: 4 });
+    ).toMatchObject({ outcome: 'activated', servingOrder: 3 });
     expect(
       (await repo.getExecutableOwnerSpec(aggregateV3)).result,
     ).toMatchObject({
       _tag: 'Success',
-      success: { hash: pendingSpec.hash },
+      success: { hash: cyclic.hash },
     });
     const omitted = await deploy({ action: 'read' });
     expect(omitted).toMatchObject({
       specHash: spec.hash,
       pins,
-      servingOrder: 4,
+      servingOrder: 3,
     });
     const physical = readRepoStorage(state.storage);
     expect(
-      await deploy({
-        action: 'inspect',
-        spec: readOnly,
-        modules: mixedModules,
-      }),
-    ).toEqual({
-      status: 'incompatible',
-      reason: cycle,
+      await deploy({ action: 'inspect', spec: cyclic, modules: mixedModules }),
+    ).toMatchObject({ status: 'inspected' });
+    expect((await repo.preflightDeployment(readOnly)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
     });
-    const refusedAttempt = {
-      attemptId: crypto.randomUUID(),
-      acceptanceOrder: 5,
-    };
-    const alarmBefore = await state.storage.getAlarm();
-    expect(
-      await deploy({
-        ...returnBegin,
-        ...refusedAttempt,
-        expectedServingOrder: 4,
-        expectedCatalogOrder: 3,
-      }),
-    ).toEqual({ status: 'incompatible', reason: cycle });
-    expect(await deploy({ action: 'receipt', ...refusedAttempt })).toEqual({
-      status: 'pending',
-    });
-    expect(await state.storage.getAlarm()).toBe(alarmBefore);
     expect(readRepoStorage(state.storage)).toEqual(physical);
     expect(await deploy({ action: 'read' })).toEqual(omitted);
+  });
+});
+
+it('rechecks a pending dependent before guarded hosted retirement can change the catalog', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const { pendingSpec, mixedModules, aggregateV3 } =
+    mixedDependencyCandidates();
+  const publisher = { ...users, serviceVersion: 2 };
+  const publisherOnly = { ...spec, services: pendingSpec.services };
+  const serving = { ...publisherOnly, hash: hashSystemSpec(publisherOnly) };
+  const servingModules = mixedModules.filter(
+    ({ release }) =>
+      !('aggregateVersion' in release && release.aggregateVersion === 3),
+  );
+  const servingPins = servingModules.map(makeFixturePin);
+  const retirement = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const dependent = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  const reason =
+    'Cannot retire marked releases: Aggregate organization@3 requires Service users@2 (subscription).';
+
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, deploy, catalogFixture } = hostedFixture(state);
+    expect(
+      await deploy({ ...begin, spec: serving, modules: servingModules }),
+    ).toEqual({ status: 'ready' });
+    expect(
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment({ ...commit, pins: servingPins }),
+      }),
+    ).toMatchObject({ outcome: 'activated', servingOrder: 1 });
+    const before = await deploy({ action: 'read' });
+    const orders = { expectedServingOrder: 1, expectedCatalogOrder: 1 };
+    expect(
+      await deploy({
+        ...begin,
+        ...retirement,
+        ...orders,
+        spec: makeRetirementSpec(serving, [publisher]),
+        modules: servingModules,
+      }),
+    ).toEqual({ status: 'ready' });
+
+    const command = decodeHostedDeployment({
+      ...commit,
+      ...retirement,
+      pins: servingPins,
+    });
+    let withPending: ReturnType<typeof readRepoStorage> | undefined;
+    await expect(
+      hostedDeployment({
+        ...catalogFixture,
+        command,
+        commitWithRecovery: async persist => {
+          expect(
+            await deploy({
+              ...begin,
+              ...dependent,
+              ...orders,
+              spec: pendingSpec,
+              modules: mixedModules,
+            }),
+          ).toEqual({ status: 'ready' });
+          withPending = readRepoStorage(state.storage);
+          persist();
+        },
+      }),
+    ).rejects.toThrow(reason);
+
+    assert(withPending);
+    expect(readRepoStorage(state.storage)).toEqual(withPending);
+    expect(await deploy({ action: 'read' })).toEqual(before);
+    expect(await deploy({ action: 'receipt', ...retirement })).toEqual({
+      status: 'pending',
+    });
+    expect((await repo.retireReleases([publisher])).result).toMatchObject({
+      _tag: 'Success',
+      success: { status: 'blocked' },
+    });
+    expect((await repo.getExecutableOwnerSpec(publisher)).result).toMatchObject(
+      {
+        _tag: 'Success',
+        success: { hash: serving.hash },
+      },
+    );
+    expect((await repo.getAcceptedSystemSpec(aggregateV3)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    expect(
+      await hostedDeployment({ ...catalogFixture, command }),
+    ).toMatchObject({
+      status: 'complete',
+      outcome: 'failed',
+      reason,
+      servingOrder: 1,
+    });
   });
 });
 
@@ -1375,7 +1345,7 @@ it('refuses a fresh hosted begin that pins a retired publisher before recording 
       !('aggregateName' in release && release.aggregateVersion === 3),
   );
   const servingPins = servingModules.map(makeFixturePin);
-  const refusedAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const refusedAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
   const candidate = { spec: pendingSpec, modules: mixedModules };
   const reason =
     'Aggregate organization@3.memberProfilePublisher requires retired Service users@2 (subscription).';
@@ -1400,9 +1370,31 @@ it('refuses a fresh hosted begin that pins a retired publisher before recording 
     });
 
     // 2 — Retire the exact publisher.
-    expect((await repo.retireRelease(retiredPublisher)).result).toEqual({
+    const retirement = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    expect(
+      await deploy({
+        ...begin,
+        ...retirement,
+        spec: makeRetirementSpec(serving, [retiredPublisher]),
+        modules: servingModules,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({ status: 'ready' });
+    expect(
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment({
+          ...commit,
+          ...retirement,
+          pins: servingPins,
+        }),
+      }),
+    ).toMatchObject({ outcome: 'activated' });
+    await repo.alarm();
+    expect((await repo.retireReleases([retiredPublisher])).result).toEqual({
       _tag: 'Success',
-      success: { status: 'retired', release: retiredPublisher },
+      success: { status: 'retired', releases: [retiredPublisher] },
     });
 
     // 3 — Verify rejection and no durable changes across both preflight paths.
@@ -1433,8 +1425,8 @@ it('refuses a fresh hosted begin that pins a retired publisher before recording 
       ...begin,
       ...refusedAttempt,
       ...candidate,
-      expectedServingOrder: 1,
-      expectedCatalogOrder: 1,
+      expectedServingOrder: 2,
+      expectedCatalogOrder: 2,
     });
     const receipt = await deploy({ action: 'receipt', ...refusedAttempt });
     expect({ result, receipt }).toEqual({
@@ -1449,9 +1441,10 @@ it('refuses a fresh hosted begin that pins a retired publisher before recording 
 
 /**
  * 1. Capture the cold catalog and verify the acyclic controls.
- * 2. Refuse the subscription cycle without provisioning storage.
+ * 2. Inspect the subscription cycle without provisioning storage.
+ * 3. Accept the deployment attempt.
  */
-it('refuses a pure subscription cycle on a cold SystemRepo before provisioning storage', async () => {
+it('accepts an exact reciprocal subscription declaration on a cold SystemRepo', async () => {
   const aggregates = {
     organization: {
       releases: {
@@ -1504,8 +1497,6 @@ it('refuses a pure subscription cycle on a cold SystemRepo before provisioning s
       buildSha256: 'c'.repeat(64),
     },
   ];
-  const reason =
-    'Executable release dependency cycle: Aggregate organization@3 -[subscription]-> Service users@1 -[subscription]-> Aggregate organization@3.';
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (_, state) => {
     const { repo, deploy } = hostedFixture(state);
@@ -1544,25 +1535,19 @@ it('refuses a pure subscription cycle on a cold SystemRepo before provisioning s
       }),
     ).toMatchObject({ status: 'inspected' });
 
-    // 2 — Refuse the subscription cycle without provisioning storage.
+    // 2 — Inspect the subscription cycle without provisioning storage.
     expect((await repo.preflightDeployment(cyclic)).result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'system-spec-invalid', message: reason },
+      _tag: 'Success',
     });
     const request = { spec: cyclic, modules: candidateModules };
-    expect(await deploy({ action: 'inspect', ...request })).toEqual({
-      status: 'incompatible',
-      reason,
-    });
-    expect(await deploy({ ...begin, ...request })).toEqual({
-      status: 'incompatible',
-      reason,
-    });
-    expect(await deploy({ action: 'receipt', ...attempt })).toEqual({
-      status: 'pending',
+    expect(await deploy({ action: 'inspect', ...request })).toMatchObject({
+      status: 'inspected',
     });
     expect(await deploy({ action: 'read' })).toEqual(servingBefore);
     expect(readPhysical()).toEqual(physicalBefore);
     expect(await state.storage.getAlarm()).toBe(alarmBefore);
+
+    // 3 — Accept the deployment attempt.
+    expect(await deploy({ ...begin, ...request })).toEqual({ status: 'ready' });
   });
 });

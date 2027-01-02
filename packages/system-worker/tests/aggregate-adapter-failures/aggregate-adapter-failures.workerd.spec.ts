@@ -31,7 +31,7 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -46,12 +46,11 @@ import {
   vi,
 } from 'vitest';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Canonical replay observes the actual Game provider.
+/* oxlint-disable eslint/no-restricted-imports -- Exercise the example Game’s canonical replay and provider. */
 import { ChooseComputerMove } from '../../../../examples/tic-tac-toe/src/chooseComputerMove.ts';
-// oxlint-disable-next-line eslint/no-restricted-imports -- Canonical replay freezes the actual Game external declaration.
 import { playExternalOMoveDefinitionV1 } from '../../../../examples/tic-tac-toe/src/contracts/playExternalOMoveDefinitionV1.ts';
-// oxlint-disable-next-line eslint/no-restricted-imports -- Replay decodes the example's actual evolved saved-position schema.
 import { SavedPositionContentV2 } from '../../../../examples/tic-tac-toe/src/savedPositionV2.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { admitExternalContinuation } from '../../src/AggregateChain/admitExternalContinuation.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import type { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
@@ -72,6 +71,12 @@ import { prepareAggregateExternalOperation } from '../../src/externalOperations/
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Canonical replay observes the actual Game provider.
+import {
+  isReleaseRetired,
+  readReleaseRetirementGroup,
+} from '../../src/SystemRepo/retireRelease/retiredRelease.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
 import { accountV2 } from './accountV2.ts';
@@ -2403,9 +2408,10 @@ testAccountV1(
     const aggregateId = 'acc_probe';
     const repoName = `ac_${getInstanceSystemId()}/${aggregateId}/account`;
     const chain = env.AGGREGATE_CHAIN.getByName(repoName);
-    const retire = async () =>
-      Effect.runPromise(readRpcEnvelope(await catalog.retireRelease(release)));
-    const blocked = { status: 'blocked', release };
+    const releaseUses = async () =>
+      Effect.runPromise(
+        readRpcEnvelope(await catalog.reconcileReleaseUse(release)),
+      );
     const owner = {
       status: 'active',
       repoType: 'AggregateChain',
@@ -2450,26 +2456,22 @@ testAccountV1(
 
       await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(1);
       const first = enqueues.mock.calls[0]![0];
-      const decision = await retire();
-      expect(decision).toEqual({
-        ...blocked,
-        blockers: [
-          {
-            ...owner,
-            registrationId: expect.any(String),
-            work: [
-              {
-                step: 'assignment-awaiting-enqueue-acknowledgement',
-                aggregateIndex: 1,
-                enqueueIndex: 1,
-                ...operationPosition(first),
-              },
-            ],
-          },
-        ],
-      });
-      const firstBlocker =
-        decision.status === 'blocked' && decision.blockers[0];
+      const uses = await releaseUses();
+      expect(uses).toEqual([
+        {
+          ...owner,
+          registrationId: expect.any(String),
+          work: [
+            {
+              step: 'assignment-awaiting-enqueue-acknowledgement',
+              aggregateIndex: 1,
+              enqueueIndex: 1,
+              ...operationPosition(first),
+            },
+          ],
+        },
+      ]);
+      const firstBlocker = uses[0];
       if (!firstBlocker || !('registrationId' in firstBlocker)) {
         expect.fail('Expected the AggregateChain registration');
       }
@@ -2478,21 +2480,18 @@ testAccountV1(
         registrationId: firstBlocker.registrationId,
       };
       initialEnqueue.resolve();
-      await expect.poll(retire, recovery).toEqual({
-        ...blocked,
-        blockers: [
-          {
-            ...registration,
-            work: [
-              {
-                step: 'command-awaiting-outcome',
-                aggregateIndex: 2,
-                commandId: expect.stringMatching(/^cmd_account_/),
-              },
-            ],
-          },
-        ],
-      });
+      await expect.poll(releaseUses, recovery).toEqual([
+        {
+          ...registration,
+          work: [
+            {
+              step: 'command-awaiting-outcome',
+              aggregateIndex: 2,
+              commandId: expect.stringMatching(/^cmd_account_/),
+            },
+          ],
+        },
+      ]);
       evaluateChild.resolve();
       await expect
         .poll(
@@ -2508,9 +2507,18 @@ testAccountV1(
             outcome: { _tag: 'Success' },
           },
         });
+      expect((await activateReleaseRetirements([release]))._tag).toBe(
+        'Success',
+      );
       await expect
-        .poll(retire, recovery)
-        .toEqual({ status: 'retired', release });
+        .poll(
+          async () => (await catalog.retireReleases([release])).result,
+          recovery,
+        )
+        .toEqual({
+          _tag: 'Success',
+          success: { status: 'retired', releases: [release] },
+        });
       expect(enqueues.mock.calls).toHaveLength(1);
       expect(
         (await chain.getAggregateCommand({ aggregateIndex: 3 })).result,
@@ -3226,14 +3234,17 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         command,
       };
 
+      expect((await activateReleaseRetirements([release]))._tag).toBe(
+        'Success',
+      );
       await expect
         .poll(
-          async () => (await catalog.retireRelease(release)).result,
+          async () => (await catalog.retireReleases([release])).result,
           recovery,
         )
         .toEqual({
           _tag: 'Success',
-          success: { status: 'retired', release },
+          success: { status: 'retired', releases: [release] },
         });
       expect(
         (await source.admitDirectCommand({ command: parent })).result,
@@ -3274,8 +3285,8 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       }
     });
 
-    it('blocks Aggregate retirement while the executor retains a conflicting submission', async () => {
-      const catalog = env.SYSTEM_REPO.getByName('system');
+    it('tracks a conflicting executor submission as unfinished Aggregate retirement work', async () => {
+      const catalog = exports.SystemRepo.getByName('system');
       const delivery = pauseNextSubmission();
       const waiting = source.executeDirectCommand({ command: parent });
       try {
@@ -3338,34 +3349,63 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           readRpcEnvelope(await repo.inspectInvocation(position)),
         );
         expect(retained.invocation?.submission).toEqual(submission);
-        await expect
-          .poll(
-            async () => (await catalog.retireRelease(release)).result,
-            recovery,
-          )
-          .toMatchObject({
-            _tag: 'Success',
-            success: {
-              status: 'blocked',
+        const conflictingUse = {
+          _tag: 'Success',
+          success: [
+            {
+              status: 'active',
               release,
-              blockers: [
+              repoType: 'AggregateChain',
+              durableObjectId: source.id.toString(),
+              work: [
                 {
-                  status: 'active',
-                  release,
-                  repoType: 'AggregateChain',
-                  durableObjectId: source.id.toString(),
-                  work: [
-                    {
-                      step: 'conflict',
-                      enqueueIndex: 1,
-                      ...position,
-                      conflict,
-                    },
-                  ],
+                  step: 'conflict',
+                  enqueueIndex: 1,
+                  ...position,
+                  conflict,
                 },
               ],
             },
-          });
+          ],
+        };
+        await expect
+          .poll(
+            async () => (await catalog.reconcileReleaseUse(release)).result,
+            recovery,
+          )
+          .toMatchObject(conflictingUse);
+
+        using inspections = vi.spyOn(
+          AggregateChain.prototype,
+          'inspectReleaseWork',
+        );
+        expect(await activateReleaseRetirements([release])).toMatchObject({
+          _tag: 'Success',
+        });
+        await expect
+          .poll(async () => {
+            await runDurableObjectAlarm(catalog);
+            return inspections.mock.calls.length;
+          }, recovery)
+          .toBeGreaterThan(0);
+        expect(
+          await runInDurableObject(catalog, (_, { storage }) => ({
+            retired: isReleaseRetired(storage.kv, release),
+            phase: readReleaseRetirementGroup(storage.kv, release)?.phase,
+          })),
+        ).toEqual({ retired: false, phase: 'workflows' });
+        expect((await catalog.retireReleases([release])).result).toEqual({
+          _tag: 'Success',
+          success: { status: 'retiring', releases: [release] },
+        });
+        expect(
+          (await catalog.reconcileReleaseUse(release)).result,
+        ).toMatchObject(conflictingUse);
+        expect(
+          await Effect.runPromise(
+            readRpcEnvelope(await repo.inspectInvocation(position)),
+          ),
+        ).toEqual(retained);
       } finally {
         delivery.resume();
         await waiting;

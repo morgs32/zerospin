@@ -45,8 +45,16 @@ const contractVersions = Schema.Record(
     Schema.makeFilter(checkContractLineage),
   ),
 );
+const aggregateRegistration = AggregateSpecSchema.mapFields(
+  fields => ({ ...fields, retired: Schema.optionalKey(Schema.Literal(true)) }),
+  { unsafePreserveChecks: true },
+);
+const serviceRegistration = ServiceSpecSchema.mapFields(
+  fields => ({ ...fields, retired: Schema.optionalKey(Schema.Literal(true)) }),
+  { unsafePreserveChecks: true },
+);
 const aggregateOwner = Schema.Struct({
-  releases: Schema.Record(Schema.String, AggregateSpecSchema).check(
+  releases: Schema.Record(Schema.String, aggregateRegistration).check(
     Schema.isMinProperties(1),
   ),
   modelVersions,
@@ -58,7 +66,7 @@ const aggregateOwner = Schema.Struct({
   scheduleDispatcher: Schema.optionalKey(VersionSchema),
 });
 const serviceOwner = Schema.Struct({
-  releases: Schema.Record(Schema.String, ServiceSpecSchema),
+  releases: Schema.Record(Schema.String, serviceRegistration),
   modelVersions,
   contractVersions,
   actorVersions: Schema.Record(
@@ -69,6 +77,7 @@ const serviceOwner = Schema.Struct({
 });
 const systemSpecFields = {
   systemName: AuthoredNameSchema,
+  externalServiceReadProtocol: Schema.optionalKey(Schema.Literal(1)),
   aggregates: makeAuthoredNameRegistry(aggregateOwner),
   services: makeAuthoredNameRegistry(serviceOwner),
 };
@@ -266,9 +275,15 @@ function validateOwner(
       }
     }
   }
+  // History-only releases keep their schedule contracts. A declared
+  // dispatcher still needs a schedule grant and is checked at activation.
   const dispatcherError = checkScheduleDispatcher(
     owner.scheduleDispatcher,
     Object.values(owner.releases)
+      .filter(
+        release =>
+          !release.retired || release.version === owner.scheduleDispatcher,
+      )
       .filter(
         release =>
           Object.keys(release.scheduledContracts ?? {}).length > 0 ||

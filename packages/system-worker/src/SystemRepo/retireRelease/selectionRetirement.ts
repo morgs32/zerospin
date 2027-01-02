@@ -18,17 +18,22 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
-import type { ISelectionStop } from '../../makeSelectionFanoutQueue/selectionStorage.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import { selectionReadinessKey } from '../selectionReadiness.js';
+import {
+  isHistoryOnlyBeforeActivation,
+  selectionReadinessKey,
+} from '../selectionReadiness.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 import {
   isReleaseClosed,
-  pendingReleaseRetirementKey,
-  pendingReleaseRetirementPrefix,
+  isReleaseDraining,
+  readPendingReleaseRetirement,
+  readPendingReleaseRetirements,
+  writePendingReleaseRetirement,
+  type IRetirementSelectionStop,
 } from './retiredRelease.js';
 
 const aggregateSelectionPrefix = 'selection-enrollment/aggregate/';
@@ -36,26 +41,7 @@ const serviceSelectionPrefix = 'selection-enrollment/service/';
 
 type IRetirementCatalog = Pick<IDb<typeof systemRepoDbConfig>, 'select'>;
 
-export interface IPendingReleaseRetirement {
-  release: IOwnerRelease;
-  stops: ISelectionStop[];
-}
-
-export function hasPendingReleaseRetirement(kv: SyncKvStorage) {
-  return (
-    Array.from(kv.list({ prefix: pendingReleaseRetirementPrefix, limit: 1 }))
-      .length > 0
-  );
-}
-
-export function readPendingReleaseRetirements(kv: SyncKvStorage) {
-  return Array.from(
-    kv.list<IPendingReleaseRetirement>({
-      prefix: pendingReleaseRetirementPrefix,
-    }),
-    ([, retirement]) => retirement,
-  );
-}
+export { hasPendingReleaseRetirement } from './retiredRelease.js';
 
 function aggregatePublisher({
   aggregateName,
@@ -111,6 +97,7 @@ export function isSelectionConsumerEligible(
 ) {
   return (
     !isReleaseClosed(kv, release) &&
+    !isHistoryOnlyBeforeActivation(kv, release) &&
     (acceptsPending || kv.get(selectionReadinessKey(release)) !== 'pending')
   );
 }
@@ -140,6 +127,12 @@ export const authorizeSelectionEnrollment = makeTx(
   if (isReleaseClosed(kv, subscriber) || isReleaseClosed(kv, publisher)) {
     return yield* makeZerospinError('owner-release-retired');
   }
+  if (
+    isHistoryOnlyBeforeActivation(kv, subscriber) ||
+    isHistoryOnlyBeforeActivation(kv, publisher)
+  ) {
+    return yield* makeZerospinError('owner-release-not-ready');
+  }
   const pending = kv.get(selectionReadinessKey(subscriber)) === 'pending';
   // Reselecting a retained catalog does not change its insertion order.
   // Pending startup must use the currently selected declaration. Ready exact
@@ -161,18 +154,15 @@ export const authorizeSelectionEnrollment = makeTx(
     return yield* makeZerospinError('selection-binding-mismatch');
   }
   const stream = selection.key(binding);
-  for (const { release, stops } of readPendingReleaseRetirements(kv)) {
-    if (selectionConsumedBy(release) !== selection) continue;
-    if (
-      stops.some(
-        stop => !stop.keepStream && selection.key(stop.binding) === stream,
-      )
-    ) {
-      return yield* makeZerospinError({
-        code: 'selection-enrollment-stop-pending',
-        extra: { retryable: true },
-      });
-    }
+  if (
+    pendingSelectionStops(kv).some(duty =>
+      isLastStopForStream(duty, selection, stream),
+    )
+  ) {
+    return yield* makeZerospinError({
+      code: 'selection-enrollment-stop-pending',
+      extra: { retryable: true },
+    });
   }
   kv.put(stream, binding);
 });
@@ -214,7 +204,12 @@ export const readEligibleSelectionBinding = Effect.fn(
   const selection = selectionConsumedBy(subscriber);
   const stream = selection.key(binding);
   const publisher = selection.publisher(binding);
-  if (isReleaseClosed(kv, publisher)) return undefined;
+  if (
+    isReleaseClosed(kv, publisher) ||
+    isHistoryOnlyBeforeActivation(kv, publisher)
+  ) {
+    return undefined;
+  }
   const current = readCurrentSystemSpecHash(db);
   const accepted = yield* getAcceptedSystemSpec({
     db,
@@ -255,48 +250,78 @@ export const readEligibleSelectionBinding = Effect.fn(
   );
 });
 
-/** Read sharing and prior stops in the same transaction that closes admission. */
+function pendingSelectionStops(kv: SyncKvStorage) {
+  return readPendingReleaseRetirements(kv).flatMap(retirement =>
+    retirement.phase === 'selections' ? retirement.stops : [],
+  );
+}
+
+function isLastStopForStream(
+  { release, stop }: IRetirementSelectionStop,
+  selection: ReturnType<typeof selectionConsumedBy>,
+  stream: string,
+) {
+  return (
+    !stop.keepStream &&
+    selectionConsumedBy(release) === selection &&
+    selection.key(stop.binding) === stream
+  );
+}
+
+/** Freeze the group’s stream decisions after every workflow has settled. */
 export const readSelectionStops = Effect.fn('SystemRepo.readSelectionStops')(
   function* (props: {
     db: IRetirementCatalog;
     kv: SyncKvStorage;
-    release: IOwnerRelease;
+    releases: readonly IOwnerRelease[];
   }) {
-    const { db, kv, release } = props;
-    const selection = selectionConsumedBy(release);
+    const { db, kv, releases } = props;
     const { retained } = yield* readAcceptedSystemSpecs(db);
     const current = readCurrentSystemSpecHash(db);
-    const retiringKey = ownerReleaseKey(release);
-    const pendingLastStops = new Set<string>();
-    for (const previous of readPendingReleaseRetirements(kv)) {
-      if (selectionConsumedBy(previous.release) !== selection) continue;
-      for (const stop of previous.stops) {
-        if (!stop.keepStream) pendingLastStops.add(selection.key(stop.binding));
-      }
-    }
-    const stops: ISelectionStop[] = [];
-    for (const [key, binding] of kv.list<ISelectionBinding>({
-      prefix: selection.prefix,
-    })) {
-      // A successor cannot obtain an enrollment while the preceding last stop
-      // is outstanding, so there is no new start for it to stop.
-      if (pendingLastStops.has(key)) continue;
-      let retiringBinding: ISelectionBinding | undefined;
-      let keepStream = false;
-      for (const spec of retained) {
-        for (const candidate of selection.consumers(spec, binding)) {
-          if (selection.key(candidate) !== key) continue;
-          const evaluator = selection.evaluator(candidate);
-          if (ownerReleaseKey(evaluator) === retiringKey) {
-            retiringBinding = candidate;
-          } else if (
-            isSelectionConsumerEligible(kv, evaluator, spec.hash === current)
-          ) {
-            keepStream = true;
+    const retiring = new Set(releases.map(ownerReleaseKey));
+    const previousStops = pendingSelectionStops(kv);
+    const stops: IRetirementSelectionStop[] = [];
+    for (const selection of [aggregateSelection, serviceSelection]) {
+      for (const [key, binding] of kv.list<ISelectionBinding>({
+        prefix: selection.prefix,
+      })) {
+        // A successor cannot enroll while the preceding interval is ending.
+        if (
+          previousStops.some(duty => isLastStopForStream(duty, selection, key))
+        ) {
+          continue;
+        }
+        const retiringBindings = new Map<string, ISelectionBinding>();
+        let shared = false;
+        for (const spec of retained) {
+          for (const candidate of selection.consumers(spec, binding)) {
+            if (selection.key(candidate) !== key) continue;
+            const release = selection.evaluator(candidate);
+            const releaseKey = ownerReleaseKey(release);
+            if (retiring.has(releaseKey)) {
+              retiringBindings.set(releaseKey, candidate);
+            } else if (
+              isReleaseDraining(kv, release) ||
+              isSelectionConsumerEligible(kv, release, spec.hash === current)
+            ) {
+              // A different group still needs this stream while its admitted
+              // workflows drain, even though it cannot start fresh enrollments.
+              shared = true;
+            }
           }
         }
+        const ordered = Array.from(retiringBindings.keys()).toSorted();
+        for (const releaseKey of ordered) {
+          const binding = retiringBindings.get(releaseKey)!;
+          stops.push({
+            release: selection.evaluator(binding),
+            stop: {
+              binding,
+              keepStream: shared || releaseKey !== ordered.at(-1),
+            },
+          });
+        }
       }
-      if (retiringBinding) stops.push({ binding: retiringBinding, keepStream });
     }
     return stops;
   },
@@ -304,46 +329,45 @@ export const readSelectionStops = Effect.fn('SystemRepo.readSelectionStops')(
 
 export function canDispatchSelectionStop(
   kv: SyncKvStorage,
-  release: IOwnerRelease,
-  stop: ISelectionStop,
+  id: string,
+  duty: IRetirementSelectionStop,
 ) {
+  const { release, stop } = duty;
   const selection = selectionConsumedBy(release);
   const stream = selection.key(stop.binding);
-  const pending = kv.get<IPendingReleaseRetirement>(
-    pendingReleaseRetirementKey(release),
-  );
-  if (!pending?.stops.some(candidate => isEqual(candidate, stop))) {
+  const pending = readPendingReleaseRetirement(kv, id);
+  if (
+    pending?.phase !== 'selections' ||
+    !pending.stops.some(candidate => isEqual(candidate, duty))
+  ) {
     return false;
   }
   if (stop.keepStream) return true;
-  // Earlier sharing decisions can still be in flight. Their tombstones
-  // must commit before this stop can release the stream to another interval.
-  return !readPendingReleaseRetirements(kv).some(
+  // Shared evaluator tombstones must commit before this stop releases the
+  // stream for a fresh enrollment, including duties in another group.
+  return !pendingSelectionStops(kv).some(
     previous =>
       selectionConsumedBy(previous.release) === selection &&
-      previous.stops.some(
-        candidate =>
-          candidate.keepStream && selection.key(candidate.binding) === stream,
-      ),
+      previous.stop.keepStream &&
+      selection.key(previous.stop.binding) === stream,
   );
 }
 
 export function acknowledgeSelectionStop(
   kv: SyncKvStorage,
-  release: IOwnerRelease,
-  stop: ISelectionStop,
+  id: string,
+  duty: IRetirementSelectionStop,
 ) {
-  const retirementKey = pendingReleaseRetirementKey(release);
-  const retirement = kv.get<IPendingReleaseRetirement>(retirementKey);
-  const selection = selectionConsumedBy(release);
-  const stream = selection.key(stop.binding);
-  const stops = retirement?.stops.filter(
-    candidate => !isEqual(candidate, stop),
-  );
-  if (!retirement || !stops || stops.length === retirement.stops.length) return;
+  const retirement = readPendingReleaseRetirement(kv, id);
+  if (retirement?.phase !== 'selections') return;
+  const stops = retirement.stops.filter(candidate => !isEqual(candidate, duty));
+  if (stops.length === retirement.stops.length) return;
 
-  // The same transaction clears the prior interval's enrollment intent and
-  // releases the fence for a successor to record its own enrollment.
-  if (!stop.keepStream) kv.delete(stream);
-  kv.put(retirementKey, { release, stops });
+  // Acknowledgement and removal of the prior interval’s enrollment intent
+  // commit together, so a successor can safely register its own start.
+  const { release, stop } = duty;
+  if (!stop.keepStream) {
+    kv.delete(selectionConsumedBy(release).key(stop.binding));
+  }
+  writePendingReleaseRetirement(kv, id, { ...retirement, stops });
 }

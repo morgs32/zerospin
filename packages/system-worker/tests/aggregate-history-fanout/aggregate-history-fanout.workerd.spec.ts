@@ -12,7 +12,7 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, onTestFinished, vi } from 'vitest';
@@ -35,6 +35,7 @@ import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/
 import { resolveAggregatePushes } from '../../src/AggregateVersionChain/resolveAggregatePushes.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { system } from './system.ts';
@@ -207,7 +208,7 @@ async function initializeActorProjection(view: ReturnType<typeof viewer>) {
 }
 
 testAggregateChain(
-  'blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement',
+  'tracks a cached Aggregate session snapshot and retains published history after retirement',
   async () => {
     const catalog = await registerAccount();
     const { key } = viewerIdentity('acc_retireSnapshot');
@@ -244,15 +245,18 @@ testAggregateChain(
     );
     await expect
       .poll(
-        async () =>
-          (
-            await session.getSnapshot({
-              args: [{ nodeId: 'node_existing' }],
-              traceContext: null,
-            })
-          ).result,
+        async () => {
+          const { result } = await session.getSnapshot({
+            args: [{ nodeId: 'node_existing' }],
+            traceContext: null,
+          });
+          return result._tag === 'Success'
+            ? result.success.aggregateIndex
+            : result.failure.code;
+        },
+        { timeout: 5_000 },
       )
-      .toMatchObject({ _tag: 'Success', success: { aggregateIndex: 1 } });
+      .toBe(1);
     const history = await Effect.runPromise(getAggregateVersionChain({ key }));
     const commandId = admitted.result.success.id;
     await expect
@@ -275,12 +279,10 @@ testAggregateChain(
     });
     try {
       await expect.poll(() => registration.mock.calls.length).toBe(1);
-      expect((await catalog.retireRelease(release)).result).toMatchObject({
-        _tag: 'Success',
-        success: {
-          status: 'blocked',
-          release,
-          blockers: [
+      expect((await catalog.reconcileReleaseUse(release)).result).toMatchObject(
+        {
+          _tag: 'Success',
+          success: [
             {
               status: 'active',
               repoType: 'AggregateActorVersionRepo',
@@ -290,7 +292,7 @@ testAggregateChain(
             },
           ],
         },
-      });
+      );
     } finally {
       resume.resolve();
       await snapshot;
@@ -300,10 +302,20 @@ testAggregateChain(
       _tag: 'Success',
       success: { aggregateIndex: 1 },
     });
-    expect((await catalog.retireRelease(release)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release },
-    });
+    expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+    const catalogOwner = exports.SystemRepo.getByName('system');
+    await expect
+      .poll(
+        async () => {
+          await runDurableObjectAlarm(catalogOwner);
+          return (await catalog.retireReleases([release])).result;
+        },
+        { timeout: 5_000 },
+      )
+      .toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', releases: [release] },
+      });
     expect(
       (
         await session.getSnapshot({
@@ -322,6 +334,7 @@ testAggregateChain(
       success: { id: admitted.result.success.id },
     });
   },
+  15_000,
 );
 
 it('rejects a missing local Aggregate Node at socket resume before replay', async () => {
@@ -1236,17 +1249,14 @@ it('rejects both retained and fresh Actor Repo sockets after release retirement'
   );
   try {
     await pollSocket(() => entered).toBe(true);
-    expect((await catalog.retireRelease(release)).result).toMatchObject({
+    expect((await catalog.reconcileReleaseUse(release)).result).toMatchObject({
       _tag: 'Success',
-      success: {
-        status: 'blocked',
-        blockers: [
-          {
-            repoType: 'AggregateActorVersionRepo',
-            reads: [{ method: 'aggregateSocket', count: 1 }],
-          },
-        ],
-      },
+      success: [
+        {
+          repoType: 'AggregateActorVersionRepo',
+          reads: [{ method: 'aggregateSocket', count: 1 }],
+        },
+      ],
     });
   } finally {
     resumeAccess.resolve();
@@ -1254,11 +1264,12 @@ it('rejects both retained and fresh Actor Repo sockets after release retirement'
   }
   await pollSocket(() => connection.frames.at(-1)?.type).toBe('resourcePage');
   connection.frames.length = 0;
+  expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
   await pollSocket(
-    async () => (await catalog.retireRelease(release)).result,
+    async () => (await catalog.retireReleases([release])).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { status: 'retired', release },
+    success: { status: 'retired', releases: [release] },
   });
   connection.socket.send(
     JSON.stringify({

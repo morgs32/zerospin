@@ -8,6 +8,7 @@ import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNa
 import { getServiceChain } from '../../../../packages/system-worker/src/ServiceChain/getServiceChain.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
+import { activateReleaseRetirements } from '../../../../packages/system-worker/tests/activateReleaseRetirements.ts';
 import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
@@ -53,21 +54,24 @@ it('finishes an admitted invitation refresh after Users closes application admis
   );
 
   // 2 — Fence application admission while the original continuation is pending.
-  expect((await catalog.retireRelease(release)).result).toMatchObject({
+  expect(await activateReleaseRetirements([release])).toMatchObject({
     _tag: 'Success',
-    success: {
-      status: 'blocked',
-      release,
-      blockers: expect.arrayContaining([
-        expect.objectContaining({
-          repoType: 'ServiceChain',
-          status: 'active',
-          work: expect.arrayContaining([
-            expect.objectContaining({ serviceIndex }),
-          ]),
-        }),
-      ]),
-    },
+  });
+  expect((await catalog.retireReleases([release])).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retiring', releases: [release] },
+  });
+  expect((await catalog.reconcileReleaseUse(release)).result).toMatchObject({
+    _tag: 'Success',
+    success: [
+      expect.objectContaining({
+        repoType: 'ServiceChain',
+        status: 'active',
+        work: expect.arrayContaining([
+          expect.objectContaining({ serviceIndex }),
+        ]),
+      }),
+    ],
   });
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
     _tag: 'Failure',
@@ -102,10 +106,19 @@ it('finishes an admitted invitation refresh after Users closes application admis
       },
     });
   await expect
-    .poll(async () => (await catalog.retireRelease(release)).result, {
-      timeout: 8_000,
-    })
-    .toEqual({ _tag: 'Success', success: { status: 'retired', release } });
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(catalog);
+        return (await catalog.retireReleases([release])).result;
+      },
+      {
+        timeout: 8_000,
+      },
+    )
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [release] },
+    });
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },

@@ -16,7 +16,7 @@ export class SystemRepos extends Context.Service<
         | 'getRepoTableRows'
         | 'preflightDeployment'
         | 'registerSystemSpec'
-        | 'retireRelease'
+        | 'retireReleases'
         | 'hasAcceptedSystemSpec'
         | 'getAcceptedSystemSpec'
         | 'getExecutableOwnerSpec'

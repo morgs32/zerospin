@@ -12,6 +12,7 @@ import { expect, it, vi } from 'vitest';
 
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { listPinnedOwnerReleases } from '../../src/workerConfiguration/workerConfiguration.ts';
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { system } from './system.ts';
@@ -39,6 +40,8 @@ it('rejects the first Aggregate read and admission when retirement commits befor
       key: { ...release, systemId, aggregateId: readId },
     }),
   );
+  expect((await chain.awaitStartup()).result._tag).toBe('Success');
+  expect((await repo.awaitStartup()).result._tag).toBe('Success');
   const command = {
     ...release,
     origin: 'direct',
@@ -62,17 +65,26 @@ it('rejects the first Aggregate read and admission when retirement commits befor
     });
   const admission = chain.admitDirectCommand({ command });
   const read = repo.executeAggregateQuery(query);
-  const retired = { _tag: 'Success', success: { release, status: 'retired' } };
+  const retired = {
+    _tag: 'Success',
+    success: { releases: [release], status: 'retired' },
+  };
   try {
     await expect
-      .poll(() =>
-        registrations.mock.calls.map(([owner]) => owner.repoName).sort(),
+      .poll(
+        () => registrations.mock.calls.map(([owner]) => owner.repoName).sort(),
+        { timeout: 5_000 },
       )
       .toEqual([
         `ac_${systemId}/${aggregateId}/account`,
         `avr_${systemId}/${readId}/account/1`,
       ]);
-    expect((await catalog.retireRelease(release)).result).toEqual(retired);
+    expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+    await expect
+      .poll(async () => (await catalog.retireReleases([release])).result, {
+        timeout: 5_000,
+      })
+      .toEqual(retired);
   } finally {
     grant.resolve();
   }
@@ -97,7 +109,7 @@ it('rejects the first Aggregate read and admission when retirement commits befor
 
   await evictDurableObject(catalog);
   expect(
-    (await exports.SystemRepo.getByName('system').retireRelease(release))
+    (await exports.SystemRepo.getByName('system').retireReleases([release]))
       .result,
   ).toEqual(retired);
-});
+}, 20_000);

@@ -11,7 +11,10 @@ import {
   readGrantedServiceApi,
 } from './InstanceRouter.js';
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
-import type { IReleaseUseRegistration } from './SystemRepo/releaseUse/releaseUse.js';
+import type {
+  IPinnedReadRequest,
+  IReleaseUseRegistration,
+} from './SystemRepo/releaseUse/releaseUse.js';
 import SystemWorker, { configureServingSystemSpec } from './SystemWorker.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
@@ -117,7 +120,7 @@ export default class InstanceWorker extends SystemWorker {
 
   registerHostedReleaseUse(
     scope: IHostedReleaseScope,
-    registration: IReleaseUseRegistration,
+    registration: IPinnedReadRequest,
     versionId: string,
   ) {
     const credential = this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;

@@ -19,6 +19,7 @@ export interface ILoadedOwnerRelease {
   release: IOwnerRelease;
   releaseSpec: ReturnType<typeof makeReleaseSpec>;
   source: IReleaseSource;
+  retired?: true;
 }
 
 async function namedImports(modulePath: string) {
@@ -114,9 +115,11 @@ export async function loadReleaseSources(props: {
     release: IAnyAggregateRelease | IAnyServiceRelease,
     binding: IOwnerRelease,
     identity: string,
+    retired: boolean | undefined,
   ) {
     ownerReleases.push({
       release: binding,
+      ...(retired ? { retired: true } : {}),
       source: requireSource(release, identity),
       releaseSpec: makeReleaseSpec(release),
     });
@@ -127,6 +130,7 @@ export async function loadReleaseSources(props: {
         release,
         { aggregateName, aggregateVersion: Number(version) },
         `aggregates.${aggregateName}.releases[${version}]`,
+        owner.retiredReleases?.includes(release.version),
       ),
     );
   });
@@ -136,6 +140,7 @@ export async function loadReleaseSources(props: {
         release,
         { serviceName, serviceVersion: Number(version) },
         `services.${serviceName}.releases[${version}]`,
+        owner.retiredReleases?.includes(release.version),
       ),
     );
   });

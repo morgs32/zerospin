@@ -45,7 +45,7 @@ declare global {
           | 'registerChainDrain'
           | 'releaseReleaseUse'
           | 'reconcileReleaseUse'
-          | 'retireRelease'
+          | 'retireReleases'
           | 'registerAggregate'
           | 'getAggregateIds'
           | 'hasAggregate'

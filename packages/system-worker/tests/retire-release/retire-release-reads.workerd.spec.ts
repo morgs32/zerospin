@@ -11,6 +11,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { expect, it, vi } from 'vitest';
 
+import { activateReleaseRetirements } from '../activateReleaseRetirements.ts';
 import { accountV1 } from '../aggregate-time/accountV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
@@ -55,24 +56,20 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
   );
   await expect.poll(() => queries.mock.calls.length).toBe(2);
   const reads = (count: number) => [{ method: 'executeAggregateQuery', count }];
-  const blocked = { status: 'blocked', release };
   const activeRead = { ...owner, status: 'active', reads: reads(1) };
   let registrationId: string;
   try {
-    const { result } = await catalog().retireRelease(release);
+    const { result } = await catalog().reconcileReleaseUse(release);
     if (result._tag === 'Failure') expect.fail(result.failure.message);
     const decision = result.success;
-    expect(decision).toEqual({
-      ...blocked,
-      blockers: [
-        {
-          ...activeRead,
-          registrationId: expect.any(String),
-          reads: reads(2),
-        },
-      ],
-    });
-    const live = decision.status === 'blocked' && decision.blockers[0];
+    expect(decision).toEqual([
+      {
+        ...activeRead,
+        registrationId: expect.any(String),
+        reads: reads(2),
+      },
+    ]);
+    const live = decision[0];
     if (!live || !('registrationId' in live)) {
       expect.fail('Expected the live read registration');
     }
@@ -82,18 +79,18 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
   }
   expect(await overlapping).toMatchObject({ result: { _tag: 'Success' } });
   const previous = { ...owner, registrationId };
-  expect((await catalog().retireRelease(release)).result).toEqual({
+  expect((await catalog().reconcileReleaseUse(release)).result).toEqual({
     _tag: 'Success',
-    success: { ...blocked, blockers: [{ ...activeRead, registrationId }] },
+    success: [{ ...activeRead, registrationId }],
   });
 
   const inspect = AggregateVersionRepo.prototype.inspectPinnedReads;
   using inspection = vi
     .spyOn(AggregateVersionRepo.prototype, 'inspectPinnedReads')
     .mockRejectedValueOnce(new Error('AggregateVersionRepo unavailable'));
-  expect((await catalog().retireRelease(release)).result).toEqual({
+  expect((await catalog().reconcileReleaseUse(release)).result).toEqual({
     _tag: 'Success',
-    success: { ...blocked, blockers: [{ ...previous, status: 'unreachable' }] },
+    success: [{ ...previous, status: 'unreachable' }],
   });
   await expect(
     runInDurableObject(repo, (_instance, state) =>
@@ -120,7 +117,7 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
       Effect.andThen(execute(props)),
     ),
   );
-  const retirement = catalog().retireRelease(release);
+  const retirement = catalog().reconcileReleaseUse(release);
   await expect.poll(() => inspectedIdle).toBe(true);
   const restarted = env.AGGREGATE_VERSION_REPO.getByName(repoName);
   const retried = runInDurableObject(restarted, instance =>
@@ -131,30 +128,34 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
     reply.resolve();
     const active = {
       _tag: 'Success',
-      success: {
-        ...blocked,
-        blockers: [
-          {
-            ...activeRead,
-            registrationId: expect.not.stringMatching(registrationId),
-          },
-        ],
-      },
+      success: [
+        {
+          ...activeRead,
+          registrationId: expect.not.stringMatching(registrationId),
+        },
+      ],
     };
-    expect((await retirement).result).toEqual(active);
+    expect((await retirement).result).toEqual({ _tag: 'Success', success: [] });
     expect((await catalog().releaseReleaseUse(previous)).result._tag).toBe(
       'Success',
     );
-    expect((await catalog().retireRelease(release)).result).toEqual(active);
+    expect((await catalog().reconcileReleaseUse(release)).result).toEqual(
+      active,
+    );
   } finally {
     reply.resolve();
     finishRetry.resolve();
   }
   expect(await retried).toMatchObject({ result: { _tag: 'Success' } });
-  expect((await catalog().retireRelease(release)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release },
-  });
+  expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+  await expect
+    .poll(async () => (await catalog().retireReleases([release])).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [release] },
+    });
   const denied = await runInDurableObject(restarted, instance =>
     instance.executeAggregateQuery(query),
   );

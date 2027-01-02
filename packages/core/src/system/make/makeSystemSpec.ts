@@ -142,19 +142,30 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
   const { system } = props;
   const body = {
     systemName: system.name,
+    externalServiceReadProtocol: 1 as const,
     aggregates: projectSortedRecord(
       system.aggregates,
-      ({ releases, scheduleDispatcher }) => ({
+      ({ releases, scheduleDispatcher, retiredReleases }) => ({
         ...(scheduleDispatcher === undefined ? {} : { scheduleDispatcher }),
-        releases: projectSortedRecord(releases, makeAggregateSpec),
+        releases: projectSortedRecord(releases, release => ({
+          ...makeAggregateSpec(release),
+          ...(retiredReleases?.includes(release.version)
+            ? { retired: true as const }
+            : {}),
+        })),
         ...compileOwnerFacts(releases),
       }),
     ),
     services: projectSortedRecord(
       system.services,
-      ({ releases, scheduleDispatcher }) => ({
+      ({ releases, scheduleDispatcher, retiredReleases }) => ({
         ...(scheduleDispatcher === undefined ? {} : { scheduleDispatcher }),
-        releases: projectSortedRecord(releases, makeServiceSpec),
+        releases: projectSortedRecord(releases, release => ({
+          ...makeServiceSpec(release),
+          ...(retiredReleases?.includes(release.version)
+            ? { retired: true as const }
+            : {}),
+        })),
         ...compileOwnerFacts(releases),
       }),
     ),

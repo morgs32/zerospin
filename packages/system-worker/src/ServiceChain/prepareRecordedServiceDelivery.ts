@@ -29,6 +29,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
     command: typeof RecordedServiceInputSchema.Type,
     source: string,
     position: typeof deliveryPositionSchema.Type,
+    producer: SOURCE,
   ) => Effect.Effect<IRecordedAdmissionEvidence, E, R>;
 }) {
   const { chain, producer, input, validateFresh } = props;
@@ -66,7 +67,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
     readRecordedPosition(chain.db, address, position) !== undefined;
   const evidence = hasPriorPosition()
     ? undefined
-    : yield* validateFresh(command, address, position).pipe(
+    : yield* validateFresh(command, address, position, source).pipe(
         Effect.catch(error =>
           hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
         ),

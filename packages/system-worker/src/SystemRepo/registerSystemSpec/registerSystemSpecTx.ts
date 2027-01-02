@@ -11,13 +11,18 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
+import { getHostedReleases } from '../../hostedBundleManifest.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
+import {
+  checkExecutableReleaseDependencies,
+  isDeclaredRetired,
+} from '../retireRelease/readExecutableReleaseDependencies.js';
 import {
   clearOwnerStartupCheckpoints,
   LOCAL_SELECTION_REGISTRATION_ID,
   pendingOwnerInitializationConflict,
   recordSelectionReadiness,
+  selectionReadinessKey,
 } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -107,7 +112,12 @@ export const prepareSystemSpecRegistration = Effect.fn(
     }
     incomingPins.add(bindingName);
   }
-  yield* checkExecutableReleaseDependencies({ spec, retained, kv });
+  yield* checkExecutableReleaseDependencies({
+    spec,
+    retained,
+    acceptedPins,
+    kv,
+  });
   const previous = yield* findCurrentSystemSpec(retained, currentHash);
   if (currentHash === spec.hash) return null;
   let row:
@@ -132,6 +142,17 @@ export const prepareSystemSpecRegistration = Effect.fn(
     previous,
     row,
     spec,
+    freshRetirements: getHostedReleases(spec).filter(
+      release =>
+        isDeclaredRetired(spec, release) &&
+        !retained.some(snapshot =>
+          getHostedReleases(snapshot).some(
+            previous =>
+              isEqual(previous, release) &&
+              !isDeclaredRetired(snapshot, previous),
+          ),
+        ),
+    ),
   };
 });
 
@@ -143,6 +164,7 @@ export const writeSystemSpecRegistration = Effect.fn(
   {
     row,
     spec,
+    freshRetirements,
   }: NonNullable<
     Effect.Success<ReturnType<typeof prepareSystemSpecRegistration>>
   >,
@@ -150,6 +172,11 @@ export const writeSystemSpecRegistration = Effect.fn(
   const nameConflict = findAuthoredNameConflict(kv, spec);
   if (nameConflict) return yield* nameConflict;
   reserveAuthoredNames(kv, spec);
+  // A history-only release on a fresh catalog never gains application access
+  // while the rest of the candidate initializes.
+  for (const release of freshRetirements) {
+    kv.put(selectionReadinessKey(release), 'history-only');
+  }
   if (row) {
     tx.insert(systemRepoDbConfig.schema.acceptedSystemSpecs).values(row).run();
   }
@@ -169,10 +196,11 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
   function* (
     ...[tx, kv, registration]: Parameters<typeof writeSystemSpecRegistration>
   ) {
-    const { retained } = yield* readAcceptedSystemSpecs(tx);
+    const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(tx);
     yield* checkExecutableReleaseDependencies({
       spec: registration.spec,
       retained,
+      acceptedPins,
       kv,
     });
     const currentHash = readCurrentSystemSpecHash(tx);

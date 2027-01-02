@@ -94,6 +94,10 @@ import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
+import {
+  activateReleaseRetirements,
+  makeRetirementSpec,
+} from '../activateReleaseRetirements.ts';
 import { memberAccountV1 } from '../chain-command-delivery/memberAccountV1.ts';
 import { memberAccountV2 } from '../chain-command-delivery/memberAccountV2.ts';
 import { directory } from '../declarations/aggregates/directoryV1.ts';
@@ -1442,10 +1446,15 @@ it('validates catalog lookup selectors and preserves the accepted declaration af
     _tag: 'Success',
     success: spec,
   });
-  expect((await catalog.retireRelease(release)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release },
-  });
+  expect((await activateReleaseRetirements([release]))._tag).toBe('Success');
+  await expect
+    .poll(async () => (await catalog.retireReleases([release])).result, {
+      timeout: 5_000,
+    })
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', releases: [release] },
+    });
   await evictDurableObject(catalog);
   expect((await catalog.getExecutableOwnerSpec(release)).result).toMatchObject({
     _tag: 'Failure',
@@ -1453,13 +1462,14 @@ it('validates catalog lookup selectors and preserves the accepted declaration af
   });
   expect((await catalog.getAcceptedSystemSpec(release)).result).toEqual({
     _tag: 'Success',
-    success: spec,
+    success: makeRetirementSpec(spec, [release]),
   });
 });
 
 it('inspects successive first registrations during retirement and reports the unreachable AggregateChain until retry', async () => {
   const catalog = await openCatalog();
   const release = { aggregateName: 'account', aggregateVersion: 1 };
+  const independent = { serviceName: 'dispatcher', serviceVersion: 1 };
   function registration(aggregateId: string) {
     const repoName = `ac_${systemId}/${aggregateId}/account`;
     return {
@@ -1498,44 +1508,73 @@ it('inspects successive first registrations during retirement and reports the un
       },
     );
 
-  const retirement = catalog.retireRelease(release);
+  expect((await activateReleaseRetirements([release, independent]))._tag).toBe(
+    'Success',
+  );
+  const status = async () => (await catalog.retireReleases([release])).result;
   try {
-    await expect.poll(() => inspected).toEqual([first.registrationId]);
-    expect((await catalog.registerReleaseUse(second)).result._tag).toBe(
-      'Success',
-    );
-    firstReply.resolve();
     await expect
-      .poll(() => inspected)
-      .toEqual([first.registrationId, second.registrationId]);
-    expect((await catalog.registerReleaseUse(third)).result._tag).toBe(
-      'Success',
-    );
-    secondReply.resolve();
-    expect((await retirement).result).toEqual({
+      .poll(() => inspected, { timeout: 5_000 })
+      .toEqual([first.registrationId]);
+    await expect
+      .poll(async () => (await catalog.retireReleases([independent])).result, {
+        timeout: 5_000,
+      })
+      .toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', releases: [independent] },
+      });
+    expect(
+      (await catalog.retireReleases([release, independent])).result,
+    ).toEqual({
       _tag: 'Success',
       success: {
         status: 'blocked',
-        release,
-        blockers: [{ ...third, status: 'unreachable' }],
+        releases: [release, independent],
+        blockers: [{ status: 'overlapping-retirement', releases: [release] }],
       },
+    });
+    expect(
+      (await catalog.registerChainDrain(second, release)).result._tag,
+    ).toBe('Success');
+    firstReply.resolve();
+    await expect
+      .poll(() => inspected, { timeout: 5_000 })
+      .toEqual([first.registrationId, second.registrationId]);
+    expect((await catalog.registerChainDrain(third, release)).result._tag).toBe(
+      'Success',
+    );
+    secondReply.resolve();
+    expect(await status()).toEqual({
+      _tag: 'Success',
+      success: { status: 'retiring', releases: [release] },
     });
   } finally {
     firstReply.resolve();
     secondReply.resolve();
   }
   await evictDurableObject(catalog);
-  expect((await catalog.retireRelease(release)).result).toEqual({
+  await expect.poll(status, { timeout: 5_000 }).toEqual({
     _tag: 'Success',
-    success: { status: 'retired', release },
+    success: { status: 'retired', releases: [release] },
   });
+  expect((await catalog.retireReleases([release, independent])).result).toEqual(
+    {
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        releases: [release, independent],
+        blockers: [],
+      },
+    },
+  );
   expect(inspected).toEqual([
     first.registrationId,
     second.registrationId,
     third.registrationId,
     third.registrationId,
   ]);
-});
+}, 15_000);
 
 it('requires an idle Chain inspection to release a Chain registration', async () => {
   const catalog = await openCatalog();

@@ -57,6 +57,7 @@ function deploymentFailure(detail: string, secretKey: string) {
     /^Cannot change accepted release (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Bump its version\.$/,
     /^The provider rejected (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* \(HTTP (?:400|401|403|413|422)\)\.$/,
     /^Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.$/,
+    /^Cannot deploy (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* with external Service read [a-zA-Z0-9_-]+ to Service [a-z0-9-]+@[1-9]\d*\. The executable for (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* predates invocation-bound Service reads\.$/,
     /^Installed Instance Worker requires a runtime upgrade\.$/,
   ];
   if (

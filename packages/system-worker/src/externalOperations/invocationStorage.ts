@@ -71,6 +71,8 @@ export interface IInvocationInspection<SUBMISSION> {
     | (IExternalOperationPosition & {
         enqueueIndex: number;
         status: typeof InvocationStatus.Type;
+        externalContractName?: string;
+        externalContractVersion?: typeof VersionSchema.Type;
         submission: SUBMISSION | null;
         conflict: typeof PublicFailureSchema.Type | null;
       })

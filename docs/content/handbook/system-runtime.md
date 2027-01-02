@@ -148,7 +148,7 @@ Each VersionRepo evaluates the retained input in order so an intervening applica
 
 ### Retire the last consumer
 
-SystemRepo fences the retiring release against new application reads, writes and enrollments. In the same transaction it records which streams another executable release still needs and which must stop. Already admitted work and internal delivery can continue. SystemRepo then calls the publishing VersionRepo, which durably records the retiring evaluator’s binding even when it keeps the shared stream and its delivery progress. Where there is no enrolled interval, there is no end to deliver.
+SystemRepo closes the group to new application reads, writes and enrollments at activation. An external invocation can still call an exact Service API method within that group while its workflows drain. SystemRepo checks the source VersionRepo’s running assignment and the declared method grant before pinning the destination release. Once its admitted workflows finish, SystemRepo records which streams still have a consumer and which must stop. It then calls the publishing VersionRepo, which durably records the retiring evaluator’s binding even when it keeps the shared stream and its delivery progress. Where there is no enrolled interval, there is no end to deliver.
 
 The publisher freezes the current materialization position and the latest selected position owed to the destination in one transaction. The owed position includes the subscription’s own baseline even when it is ahead of the shared selection tip. The publisher drains only that prefix, then sends `endSubscription` at the frozen materialization position. It uses the acknowledged start command ID to identify the interval. Retirement waits for the publisher to record the Chain’s assignment for the end. After acknowledgement, that interval has no more delivery work. Eviction during the drain preserves the frozen stop and exact unacknowledged inputs.
 
@@ -248,42 +248,32 @@ the same permit, so the idle pass cannot erase the producer's new alarm.
 
 ## Retire an executable safely
 
-A release can still be needed by a pinned read, an unfinished command,
-an external invocation or another executable declaration. `SystemRepo.retireRelease`
-checks the accepted release and reconciles registered uses with their owners.
-An unreachable owner or a different physical object cannot prove the old
-registration is idle. A synchronous transaction rechecks registrations and
-executable dependencies before committing retirement. Retained declarations
-still support historical comparisons.
+Mark an Aggregate or Service release with `retired(release)` in its
+`makeSystem` registry. The original release remains registered for history.
+Exact dependencies may form cycles. SystemRepo groups marked releases connected
+by any exact dependency, following edges in both directions. An executable or
+pending release outside a group can block retirement of the group, even before
+the first consumer instance enrolls.
 
-For a subscription consumer, SystemRepo first checks whether any executable
-declaration still requires that release. If none does, SystemRepo records a
-durable fence against new application reads, writes and enrollments. Previously
-admitted work and private subscription delivery can finish. Each application
-call obtains fresh authority from SystemRepo, even when another call with the
-same capability is active.
+SystemRepo checks these dependencies during read-only deployment preflight
+and again when the ready deployment activates. Failed preparation or readiness
+keeps incumbent access open. Successful activation closes the group to new
+application reads, writes and enrollments, including requests through capabilities
+issued earlier. A fresh installation keeps marked releases closed, and a
+later deployment cannot reactivate a retiring or retired release.
 
-SystemRepo records an enrollment's stable stream before calling the publisher,
-including during first use of an Aggregate that has yet to register. The
-retirement fence records which of those streams another executable consumer
-still shares. SystemRepo dispatches the resulting
-[publisher stop obligations](#retire-the-last-consumer) and waits for their
-confirmation before authorizing a successor enrollment. SystemRepo can finish
-retirement once the stop obligations and earlier uses are cleared. Alarms can
-retry the exact obligations after eviction.
+SystemRepo keeps existing subscriptions live while it reconciles admitted work
+and pinned reads with their owners. Follow-up commands can use their source Chain's
+pending-delivery evidence to finish within the group. When admitted work finishes,
+SystemRepo retains shared enrollments and captures one fixed stop for each stream
+losing its last consumer. The publisher delivers through that stop and waits for
+`endSubscription` admission. Later writes cannot extend the stop. The retiring
+views can finish applying updates independently.
 
-An executable consumer protects the exact publisher release named in its
-retained subscription declaration before any consumer instance enrolls. An
-active subscription also protects that publisher until its end is durably
-admitted. A blocked retirement leaves the publisher open. Authored command and
-read dependencies still apply.
-Deployment preflight checks the exact release graph across retained executable
-releases and pending declarations. It rejects cycles containing a subscription
-edge, including cycles that return through authored dependencies. A fresh hosted
-begin leaves storage untouched if dependency preflight finds a cycle or a
-dependency on a retired release. An already pending attempt settles through the
-ordered deployment receipt path when a retry finds either conflict. Catalog
-registration rechecks the decision before accepting the candidate.
+`SystemRepo.retireReleases` reports `blocked`, `retiring` or `retired` for
+the exact group. Its membership is stable across retries. SystemRepo alarms
+resume pending workflows and stop delivery after a caller disconnects or a
+Durable Object restarts.
 
 For a fixed subscription storage change, follow the [read-only rollout preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout). It checks both retained declarations and physical layouts, including registrations for owners that can still open their first Chain. An incompatible result leaves the serving Worker and its storage available.
 For a command that committed before interruption, follow

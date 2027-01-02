@@ -37,9 +37,9 @@ export function makeChainReleaseWork<E, R>(props: {
 
   const register = Effect.fn('Chain.trackReleaseWork')(function* (props: {
     version: number;
-    method: 'registerReleaseUse' | 'registerChainDrain';
+    admittedBy?: IOwnerRelease;
   }) {
-    const { version, method } = props;
+    const { version, admittedBy } = props;
     const step: IChainWorkStep = { step: 'admission-in-progress' };
     const use = yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -63,14 +63,18 @@ export function makeChainReleaseWork<E, R>(props: {
     );
     // A registration identifies an inspection generation. Obtain fresh
     // authority for each admission because SystemRepo may have fenced it.
+    const registration = {
+      release: release(version),
+      repoType,
+      repoName,
+      durableObjectId,
+      registrationId: use.registrationId,
+    };
+    const repo = env.SYSTEM_REPO.getByName('system');
     yield* Effect.promise(() =>
-      env.SYSTEM_REPO.getByName('system')[method]({
-        release: release(version),
-        repoType,
-        repoName,
-        durableObjectId,
-        registrationId: use.registrationId,
-      }),
+      admittedBy
+        ? repo.registerChainDrain(registration, admittedBy)
+        : repo.registerReleaseUse(registration),
     ).pipe(Effect.flatMap(readRpcEnvelope));
   });
 
@@ -101,10 +105,9 @@ export function makeChainReleaseWork<E, R>(props: {
   });
 
   return {
-    admission: (version: number) =>
-      register({ version, method: 'registerReleaseUse' }),
-    drain: (version: number) =>
-      register({ version, method: 'registerChainDrain' }),
+    admission: (version: number) => register({ version }),
+    drain: (version: number, admittedBy = release(version)) =>
+      register({ version, admittedBy }),
     inspect,
   };
 }

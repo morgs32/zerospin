@@ -128,6 +128,7 @@ describe('Recorded Service delivery', () => {
           command,
           serviceCommandProducer.address(source),
           position,
+          source,
         );
         expect(db.select().from(checkpoints).all()).toEqual([]);
 

@@ -130,7 +130,12 @@ const requestInvocation = Effect.fn('VersionRepo.requestInvocation')(function* (
       address: destination,
       external: contract.external,
       payload,
-      readServiceApi: readExternalServiceApi(assignment.externalContractName),
+      readServiceApi: readExternalServiceApi(destination, {
+        parentCommandId: assignment.parentCommandId,
+        operationIndex: assignment.operationIndex,
+        externalContractName: assignment.externalContractName,
+        externalContractVersion: assignment.externalContractVersion,
+      }),
     }),
   );
 });
@@ -356,11 +361,20 @@ export function makeInvocationRunner<
           ),
         )
         .get();
+      const running =
+        row?.status === 'running'
+          ? yield* invocationTable.decodeRow(row)
+          : undefined;
       const invocation = row
         ? {
             ...position,
             enqueueIndex: row.enqueueIndex,
             status: Schema.decodeUnknownSync(InvocationStatus)(row.status),
+            ...(running && {
+              externalContractName: running.assignment.externalContractName,
+              externalContractVersion:
+                running.assignment.externalContractVersion,
+            }),
             submission: Schema.decodeSync(submissionField)(row.submission),
             conflict: Schema.decodeSync(invocationFields.conflict)(
               row.conflict,
