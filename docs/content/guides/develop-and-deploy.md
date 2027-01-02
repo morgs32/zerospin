@@ -263,7 +263,7 @@ admitted child. Delivery checks the parent command ID against the retained
 source before appending the child with its own ID and position.
 
 The SystemWorker requires the fixed layout
-`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2-local-submissions-v1`. For a
+`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2-local-submissions-v1-service-paged-v1-verified-actor-facts-v1`. For a
 retained catalog on the preceding layout, `SystemRepo` reports
 `system-worker-storage-layout-incompatible` before activation. This check also
 covers a retained release that can still open its first Chain. Verify the
