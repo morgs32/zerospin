@@ -71,6 +71,8 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
+  readHostedActivation,
+  readHostedServing,
   recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
 import {
@@ -423,7 +425,30 @@ export class SystemRepo extends SystemRepoBase {
     this.recoveryRegistry.register(
       'initializeOwners',
       Effect.gen({ self: this }, function* () {
-        const pending = recoverableOwnerInitialization(this.ctx.storage.kv);
+        const { kv } = this.ctx.storage;
+        const command = readHostedActivation(kv);
+        if (command) {
+          yield* Effect.promise(() =>
+            hostedDeployment({
+              command,
+              resumeOnly: true,
+              db: this.db,
+              kv,
+              systemId: this.key.systemId,
+              commitWithRecovery: persist =>
+                runWorkerPromise(
+                  Effect.sync(persist).pipe(
+                    this.repoAlarms.commitWithRecovery,
+                    this.#catalogWrite.withPermits(1),
+                  ),
+                ),
+              awaitReadiness: (system, attempt) =>
+                this.#awaitHostedReadiness(attempt, system),
+            }),
+          );
+          return;
+        }
+        const pending = recoverableOwnerInitialization(kv);
         if (!pending) return;
         const { hosted } = pending;
         if (hosted) {
@@ -445,7 +470,10 @@ export class SystemRepo extends SystemRepoBase {
           kv: this.ctx.storage.kv,
         });
       }),
-      () => recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
+      () =>
+        readHostedServing(this.ctx.storage.kv).activatingAttemptId !==
+          undefined ||
+        recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
     );
   }
 

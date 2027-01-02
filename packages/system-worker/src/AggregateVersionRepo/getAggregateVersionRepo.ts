@@ -12,7 +12,8 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
   'AGGREGATE_VERSION_REPO',
   (worker, key) =>
     ({
-      reconcileScheduleWake: () => worker.reconcileAggregateScheduleWake(key),
+      activateScheduling: actors =>
+        worker.activateAggregateScheduling(key, actors),
       awaitStartup: (...args) => worker.awaitAggregateStartup(key, ...args),
       executeAggregateQuery: (...args) =>
         worker.executeAggregateQuery(key, ...args),
@@ -49,7 +50,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
         worker.getAggregateVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       IAggregateVersionRepo,
-      | 'reconcileScheduleWake'
+      | 'activateScheduling'
       | 'awaitStartup'
       | 'executeAggregateQuery'
       | 'checkSessionAccess'

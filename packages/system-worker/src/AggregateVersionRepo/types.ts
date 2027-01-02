@@ -43,7 +43,9 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
-  reconcileScheduleWake(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  activateScheduling(
+    actorKeys: readonly IAggregateActorVersionKey[],
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   inspectPendingInvocations(): Promise<
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;

@@ -118,6 +118,24 @@ export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }
 
+/** Reconstruct the final commit from the catalog already installed for this attempt. */
+export function readHostedActivation(kv: IKv) {
+  const { activatingAttemptId, specHash } = readHostedServing(kv);
+  if (activatingAttemptId === undefined) return undefined;
+  const pending = kv.get<IBegin>(
+    pendingHostedAttemptPrefix + activatingAttemptId,
+  );
+  if (!pending || pending.spec.hash !== specHash) {
+    throw new Error('hosted-deployment-conflict');
+  }
+  return {
+    action: 'commit',
+    attemptId: activatingAttemptId,
+    acceptanceOrder: pending.acceptanceOrder,
+    pins: readHostedPins(kv, specHash),
+  } satisfies ICommand;
+}
+
 // Retain a refused owner's startup checkpoints for the next catalog, without
 // waking every second to replay the same terminal failure.
 export function recoverableOwnerInitialization(kv: IKv) {
@@ -232,6 +250,7 @@ export function decodeHostedDeployment(input: unknown): ICommand {
 /** Open the verified catalog for installation before publishing a successful deployment result. */
 export async function hostedDeployment(props: {
   command: ICommand;
+  resumeOnly?: true;
   db: IDb<typeof systemRepoDbConfig>;
   kv: IKv;
   systemId: string;
@@ -310,6 +329,9 @@ export async function hostedDeployment(props: {
   }
   if (command.action === 'receipt') return { status: 'pending' } as const;
   const resuming = serving.activatingAttemptId === attemptId;
+  if (props.resumeOnly && !resuming) {
+    return { status: 'pending' } as const;
+  }
   if (command.action === 'fail') {
     // Once the catalog is registered, only readiness can decide the attempt.
     if (resuming) return { status: 'pending' } as const;
