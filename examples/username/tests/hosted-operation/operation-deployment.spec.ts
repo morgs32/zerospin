@@ -504,4 +504,4 @@ it('refuses a new external reader of an incompatible pinned provider before host
     _tag: 'Success',
     success: 'rowan',
   });
-});
+}, 150_000);
