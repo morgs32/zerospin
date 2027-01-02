@@ -71,7 +71,10 @@ describe('Actor selection source', () => {
           { enrolledAt: 0, acknowledgedIndex: 41 },
           { enrolledAt: 42, acknowledgedIndex: null },
         ]);
-        expect(db.select().from(selections).all()).toMatchObject([{ tip: 42 }]);
+        expect(db.select().from(selections).all()).toMatchObject([
+          { serviceName: 'users', tip: 42 },
+          { serviceName: 'search', tip: 0 },
+        ]);
         expect(db.select().from(pendingChanges).all()).toEqual([]);
       }),
   );

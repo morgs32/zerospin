@@ -22,6 +22,7 @@ import { makeSelectionDeliveryDrain } from './makeSelectionDeliveryDrain.js';
 import {
   aggregateSelectionWhere,
   selectionBindingColumns,
+  selectionGraphWhere,
   serviceSelectionWhere,
   subscriptionWhere,
 } from './selectionBindingColumns.js';
@@ -87,18 +88,16 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
       selections,
       eq(selections.selectionId, subscriptions.selectionId),
     )
-    .where(eq(subscriptions.subscriberId, subscriberId))
+    .where(
+      and(
+        eq(subscriptions.subscriberId, subscriberId),
+        selectionGraphWhere(selections, subscriptions),
+      ),
+    )
     .get();
   if (!row) return yield* makeZerospinError('selection-binding-mismatch');
   const { subscription, selection } = row;
   const binding = pick(subscription, selectionBindingColumns);
-  if (
-    selection.actorName !== binding.actorName ||
-    selection.actorVersion !== binding.actorVersion ||
-    selection.aggregateId !== binding.aggregateId
-  ) {
-    return yield* makeZerospinError('selection-binding-mismatch');
-  }
   const {
     acknowledgedIndex,
     selectionId,

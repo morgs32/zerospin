@@ -21,10 +21,9 @@ export const memberV1 = makeActor({
   definition: defineAggregateActor({ name: 'member' }),
   version: 1,
   authentication,
-  membership: 'membership',
+  identities: db.findMany(membershipV1),
   db,
   exposedModels: models,
-  session: {},
   contracts: { sendMessage: sendMessageV2 },
   authorize: authorizeMember,
   selections: {

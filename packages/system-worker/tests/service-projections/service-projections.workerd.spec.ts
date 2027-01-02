@@ -169,7 +169,6 @@ test(`Actor projection commits resources, checkpoint and selected resource chang
     getLocalServiceVersionChain({ key: release }),
   );
   await openProjectionSocket();
-  await runDurableObjectAlarm(projection);
   await runInDurableObject(projection, ({ db }: ServiceActorVersionRepo) => {
     db.run(
       sql`CREATE TRIGGER reject_selected_resource BEFORE INSERT ON resourceChangeIndex BEGIN SELECT RAISE(ABORT, 'selected-resource-unavailable'); END`,
@@ -185,10 +184,16 @@ test(`Actor projection commits resources, checkpoint and selected resource chang
       }),
     );
   await expect
-    .poll(async () => (await readProjection()).head)
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(projection);
+        return (await readProjection()).head;
+      },
+      { timeout: 8000 },
+    )
     .toMatchObject([{ serviceIndex: 0 }]);
-  const enrolled = await readProjection();
-  expect(enrolled).toMatchObject({
+  const initialProjection = await readProjection();
+  expect(initialProjection).toMatchObject({
     resources: [],
     head: [{ serviceIndex: 0 }],
     changes: [],
@@ -225,7 +230,7 @@ test(`Actor projection commits resources, checkpoint and selected resource chang
   await expect(
     Promise.resolve(subscriber.receive({ rows: [command], lastIndex: 1 })),
   ).rejects.toThrow('Failed query: insert into "resourceChangeIndex"');
-  expect(await readProjection()).toEqual(enrolled);
+  expect(await readProjection()).toEqual(initialProjection);
 
   const query = makeQueryDbVersion({
     models: { reservation },
@@ -251,10 +256,11 @@ test(`Actor projection commits resources, checkpoint and selected resource chang
     ...operator,
     credentials: { token: 'operator' },
   });
-  expect((await admitted.readResource(request)).result).toMatchObject({
-    _tag: 'Success',
-    success: { id: 'rsv_projection' },
-  });
+  const selectedResource = (await admitted.readResource(request)).result;
+  if (selectedResource._tag === 'Failure') {
+    expect.fail(JSON.stringify(selectedResource.failure));
+  }
+  expect(selectedResource.success).toMatchObject({ id: 'rsv_projection' });
   const refused = await service.admit({
     ...operator,
     credentials: { token: 'invalid' },
@@ -350,11 +356,16 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   const owner = env.SERVICE_VERSION_REPO.getByName(
     Effect.runSync(serviceVersionRepoNameUtils.makeName(release)),
   );
+  let allowFinalPage = false;
   await runInDurableObject(owner, instance => {
     const read = instance.readPage.bind(instance);
     const prototype: Pick<typeof instance, 'readPage'> =
       Object.getPrototypeOf(instance);
-    vi.spyOn(prototype, 'readPage').mockImplementationOnce(async cursor => {
+    vi.spyOn(prototype, 'readPage').mockImplementation(async cursor => {
+      if (cursor) {
+        if (!allowFinalPage) throw new Error('Final Actor import page held');
+        return read(cursor);
+      }
       const page = await read(cursor);
       if (page.result._tag === 'Failure') return page;
       expect(page.result.success.rows).toHaveLength(1);
@@ -369,16 +380,21 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   });
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   await openProjectionSocket();
-  await runDurableObjectAlarm(actor);
   await expect
-    .poll(async () => (await actor.getInitializationStatus()).result)
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(actor);
+        return enrollment();
+      },
+      { timeout: 8000 },
+    )
     .toMatchObject({
-      success: { status: 'initializing' },
+      staged: 1,
+      imported: [],
+      enrollment: { resourceId: 'rsv_import' },
     });
-  await expect.poll(enrollment).toMatchObject({
-    staged: 1,
-    imported: [],
-    enrollment: { resourceId: 'rsv_import' },
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'initializing' },
   });
   const duringImport = await source.admitFromServiceChain({
     source: origin,
@@ -392,20 +408,33 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   await evictDurableObject(actor);
   await actor.awaitStartup();
-  await runDurableObjectAlarm(actor);
+  allowFinalPage = true;
   await expect
-    .poll(async () => (await actor.getInitializationStatus()).result)
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(actor);
+        return (await actor.getInitializationStatus()).result;
+      },
+      { timeout: 8000 },
+    )
     .toMatchObject({
       success: { status: 'ready' },
     });
   await evictDurableObject(actor);
   await actor.awaitStartup();
-  await runDurableObjectAlarm(actor);
-  await expect.poll(enrollment).toMatchObject({
-    imported: ['rsv_duringImport', 'rsv_import'],
-    staged: 0,
-    enrollment: { caughtUpThrough: 2, ready: true, notified: true },
-  });
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(actor);
+        return enrollment();
+      },
+      { timeout: 8000 },
+    )
+    .toMatchObject({
+      imported: ['rsv_duringImport', 'rsv_import'],
+      staged: 0,
+      enrollment: { caughtUpThrough: 2, ready: true, notified: true },
+    });
   vi.mocked(Date.now).mockRestore();
   const membership = await source.admitFromServiceChain({
     source: origin,
@@ -455,9 +484,14 @@ it('reports a SQLite constraint conflict during final install and preserves the 
     db.insert(schema.materializationHead).values(existing).run();
   });
   await openProjectionSocket();
-  await runDurableObjectAlarm(actor);
   await expect
-    .poll(async () => (await actor.getInitializationStatus()).result)
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(actor);
+        return (await actor.getInitializationStatus()).result;
+      },
+      { timeout: 8000 },
+    )
     .toMatchObject({
       success: { status: 'failed', code: 'actor-resource-install-conflict' },
     });

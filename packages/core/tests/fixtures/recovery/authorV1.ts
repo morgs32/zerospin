@@ -24,7 +24,6 @@ export const authorV1 = makeActor({
   },
   authorize: () => Effect.void,
   exposedModels: { draft: draftV1 },
-  session: {},
   contracts: { createDraft: createDraftV1, editDraft: editDraftV1 },
   selections: {
     draft: db.findMany(draftV1, {

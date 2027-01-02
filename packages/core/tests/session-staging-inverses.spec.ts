@@ -979,7 +979,6 @@ describe('Aggregate Actor Session staging', () => {
       },
       db: dbVersion,
       exposedModels: models,
-      session: {},
       contracts: { edit, markNext, transfer },
       selections: {
         folder: dbVersion.findMany(folderV1),

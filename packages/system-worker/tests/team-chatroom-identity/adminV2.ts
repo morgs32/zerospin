@@ -10,7 +10,6 @@ export const adminV2 = makeActor({
   db: makeQueryDbVersion({ models: {} }),
   authentication: memberV2.authentication,
   exposedModels: {},
-  session: {},
   selections: {},
   contracts: {},
 });

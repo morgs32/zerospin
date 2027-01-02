@@ -189,7 +189,7 @@ function validateOwner(
         actor,
         owner.contractVersions,
         owner.modelVersions,
-        Object.hasOwn(spec.aggregates, ownerName) ? ['aggregateId'] : [],
+        Object.hasOwn(spec.aggregates, ownerName) ? 'aggregate' : 'service',
       );
       if (checked !== true) reject(checked);
       if (actor.authorize) {
@@ -443,7 +443,7 @@ function validateOwner(
       });
       validateGrants(actor.scheduledContracts ?? {}, 'Actor schedule', false);
       validateGrants(actor.contracts, 'Actor grant', false, actor);
-      const initializer = actor.session?.initialize;
+      const initializer = actor.initialize;
       if (
         initializer &&
         release.contracts[initializer.commandName] !==

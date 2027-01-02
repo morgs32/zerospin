@@ -82,3 +82,29 @@ export function subscriptionWhere(
     eq(table.serviceVersion, binding.serviceVersion),
   );
 }
+
+export const selectionGraphColumns = [
+  'actorName',
+  'actorVersion',
+  'aggregateName',
+  'aggregateId',
+  'serviceName',
+] as const;
+
+type ISelectionGraphField = (typeof selectionGraphColumns)[number];
+type ISelectionGraphTable = Pick<ISelectionBindingTable, ISelectionGraphField>;
+type ISelectionGraphKey = Pick<ISelectionBinding, ISelectionGraphField>;
+
+/** Match the complete selection graph inside one publisher VersionRepo. */
+export function selectionGraphWhere(
+  table: ISelectionGraphTable,
+  binding: ISelectionGraphKey | ISelectionGraphTable,
+) {
+  return and(
+    eq(table.actorName, binding.actorName),
+    eq(table.actorVersion, binding.actorVersion),
+    eq(table.aggregateName, binding.aggregateName),
+    eq(table.aggregateId, binding.aggregateId),
+    eq(table.serviceName, binding.serviceName),
+  );
+}

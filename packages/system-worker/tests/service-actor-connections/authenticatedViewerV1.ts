@@ -18,18 +18,16 @@ export const authenticatedViewerV1 = makeActor({
   version: 1,
   db: noteQueries,
   exposedModels: { reservationNote },
-  session: {
-    initialize: {
-      command: createReservationV1,
-      payload: ({ identity }) =>
-        Effect.sync(() => {
-          if (identity.userId === 'rsv_authenticated') return;
-          return {
-            reservationId: identity.userId,
-            expiresAt: identity.userId === 'rsv_failed' ? -2 : 60000,
-          };
-        }),
-    },
+  initialize: {
+    command: createReservationV1,
+    payload: ({ identity }) =>
+      Effect.sync(() => {
+        if (identity.userId === 'rsv_authenticated') return;
+        return {
+          reservationId: identity.userId,
+          expiresAt: identity.userId === 'rsv_failed' ? -2 : 60000,
+        };
+      }),
   },
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),

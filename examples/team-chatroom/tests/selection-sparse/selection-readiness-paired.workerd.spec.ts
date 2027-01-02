@@ -145,7 +145,10 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
     { materializedThrough: 9, selectedThrough: 5 },
     { materializedThrough: 9, selectedThrough: 9 },
   ];
-  expect(await rows(publisher, 'selections')).toMatchObject([{ tip: 5 }]);
+  expect(await rows(publisher, 'selections')).toMatchObject([
+    { serviceName: 'users', tip: 5 },
+    { serviceName: 'search', tip: 0 },
+  ]);
   expect(await readBounds()).toMatchObject(bounds);
   expect(await Effect.runPromise(usersWait.catchup)).toBe(5);
   expect(await Effect.runPromise(searchWait.catchup)).toBe(9);

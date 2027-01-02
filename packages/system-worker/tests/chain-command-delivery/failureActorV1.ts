@@ -11,7 +11,6 @@ export const failureActor = makeActor({
   version: 1,
   db: viewerV1.db,
   exposedModels: {},
-  session: {},
   authentication: viewerV1.authentication,
   selections: {},
   contracts: { recordActorNote, dispatchWithContinuation },

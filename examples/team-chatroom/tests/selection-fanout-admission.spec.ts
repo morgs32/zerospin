@@ -1235,6 +1235,48 @@ function linkedPublisherDeltas(
 
 describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
+
+  it.effect('refuses a stored graph for another subscribing owner', () =>
+    Effect.gen(function* () {
+      const { binding, resource, admitBatch } = yield* open;
+      const { storage, subscriberId, stagePublisherDeltas } =
+        yield* openBatchPublisher({ binding, publisher });
+      const { recoveryRegistry } = yield* openSelectionAlarms;
+      const send = vi.fn(({ inputs }: { inputs: readonly ISelectionInput[] }) =>
+        admitBatch(inputs),
+      );
+      const aggregatePublishes = admitSelection === 'admitAggregateSelection';
+      const queue = makeSelectionFanoutQueue({
+        db: storage.db,
+        recoveryRegistry,
+        ...(aggregatePublishes
+          ? { admitAggregateSelection: send }
+          : { admitServiceSelection: send }),
+      });
+      expect(yield* queue.deliver(subscriberId)).toBe(0);
+
+      storage.db
+        .update(selectionDbConfig.schema.selections)
+        .set(
+          aggregatePublishes
+            ? { serviceName: 'anotherService' }
+            : { aggregateName: 'anotherAggregate' },
+        )
+        .run();
+      const readiness = yield* Effect.exit(queue.catchup(binding));
+      expect(Exit.findErrorOption(readiness)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
+
+      yield* stagePublisherDeltas(linkedPublisherDeltas(resource, 1));
+      const delivery = yield* Effect.exit(queue.deliver(subscriberId));
+      expect(Exit.findErrorOption(delivery)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+    }),
+  );
+
   // 1. Capture the initial bound and advance the publisher.
   // 2. Separate a fresh initialization and other streams.
   // 3. Drain the old interval through its admitted End.

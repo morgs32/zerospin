@@ -14,8 +14,7 @@ export const membershipViewerV1 = makeActor({
   version: 1,
   db,
   exposedModels: { reservation },
-  session: {},
-  membership: 'reservation',
+  identities: db.findMany(reservation),
   authentication: {
     identity: makeIdentity({ id: primitives.id({ abbreviation: 'rsv' }) }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),

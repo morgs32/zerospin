@@ -13,19 +13,19 @@ import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 export function makeActorSpec(
   actor: IAnyAggregateActorRelease | IAnyServiceActorRelease,
 ): IActorSpec {
-  const { authentication, session, exposedModels } = actor;
+  const { authentication, initialize, exposedModels } = actor;
   return {
     name: actor.name,
     version: actor.version,
-    ...(actor.ownerWide
+    ...(actor.capturedIdentities
       ? {
-          ownerWide: {
-            identityShape: encodeShape(actor.ownerWide.identityShape),
-            identity: actor.ownerWide.identity,
+          identities: {
+            modelName: actor.capturedIdentities.model.modelName,
+            definition: actor.capturedIdentities.definition,
+            joinedModels: [...actor.capturedIdentities.joinedModels].sort(),
           },
         }
       : {}),
-    ...(actor.membership ? { membership: actor.membership } : {}),
     ...(actor.subscribable ? { subscribable: true } : {}),
     ...(actor.accessSchema
       ? {
@@ -78,17 +78,12 @@ export function makeActorSpec(
     ...(exposedModels
       ? { exposedModels: projectSortedRecord(exposedModels, projectModelSpec) }
       : {}),
-    ...(session
+    ...(initialize
       ? {
-          session:
-            session.initialize === undefined
-              ? {}
-              : {
-                  initialize: {
-                    commandName: session.initialize.command.commandName,
-                    contractVersion: session.initialize.command.version,
-                  },
-                },
+          initialize: {
+            commandName: initialize.command.commandName,
+            contractVersion: initialize.command.version,
+          },
         }
       : {}),
     ...(authentication

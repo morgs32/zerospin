@@ -24,7 +24,6 @@ export const adminV1 = server.makeActor({
   authentication,
   db,
   exposedModels: db.models,
-  session: {},
   contracts: {
     inviteMember: inviteMemberV1,
     revokeInvitation: revokeInvitationV1,

@@ -7,7 +7,7 @@ import { independentReservationWorkV4 } from './independentReservationWorkV4.ts'
 export const operatorV2 = upgradeActor({
   from: operatorV1,
   version: 2,
-  session: null,
+  exposedModels: null,
   contracts: {
     performReservationWork: independentReservationWorkV4,
     createReservation: null,

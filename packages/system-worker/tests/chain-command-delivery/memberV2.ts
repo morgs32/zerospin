@@ -9,7 +9,7 @@ import { member } from './memberV1.ts';
 export const replayGuard = vi.fn();
 export const memberV2 = upgradeActor({
   from: member,
-  session: null,
+  exposedModels: null,
   contracts: { update: null },
   accessSchema: Schema.Struct({ permission: Schema.NonEmptyString }),
   authorize: () => Effect.die('Replay must not call V2 authorization'),

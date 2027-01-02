@@ -85,7 +85,6 @@ export const inviteeV1 = server.makeActor({
   db,
   exposedModels: {},
   selections: {},
-  session: {},
   contracts: {
     acceptInvitation: acceptInvitationV1,
     declineInvitation: declineInvitationV1,

@@ -40,9 +40,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     props: {
       row: IServiceCommandOccurrence;
       serviceRelease: IAnyServiceRelease;
-      captureMemberships?:
+      captureActorDiscoveries?:
         | ((
-            tx: Pick<IDb, 'query'>,
+            tx: Pick<IDb, '_'>,
             through: number,
             operations: readonly { operationName: string }[],
           ) => Effect.Effect<void, IAnyError>)
@@ -78,8 +78,8 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
         serviceRelease,
         retainedCommand,
       });
-      if (props.captureMemberships) {
-        yield* props.captureMemberships(
+      if (props.captureActorDiscoveries) {
+        yield* props.captureActorDiscoveries(
           tx,
           restored.serviceIndex,
           restored.operations,
@@ -135,8 +135,8 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     // leave no way to publish after a restart.
     const command = yield* makeEvaluatedServiceCommand(occurrence, execution);
     yield* retainChanges;
-    if (props.captureMemberships) {
-      yield* props.captureMemberships(
+    if (props.captureActorDiscoveries) {
+      yield* props.captureActorDiscoveries(
         tx,
         command.serviceIndex,
         command.operations,

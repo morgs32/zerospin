@@ -71,6 +71,8 @@ it.effect(
       } as const;
       db.insert(invitation.drizzleSchema).values(row).run();
       const selection = {
+        aggregateName: 'team',
+        serviceName: 'users',
         aggregateId: 'red',
         actorName: 'publisher',
         actorVersion: 1,

@@ -168,11 +168,7 @@ export type IExecutionDeclarations = {
         readonly contracts: IAnyContracts;
         readonly historicalContracts: IAnyContracts;
         readonly scheduledContracts?: IAnyContracts;
-        readonly session?:
-          | {
-              readonly initialize?: { readonly command: IContractRelease };
-            }
-          | undefined;
+        readonly initialize?: { readonly command: IContractRelease };
       }
     >
   >;
@@ -217,7 +213,7 @@ export function declaredExecutionContracts(
   });
   mapValues(actors, actor => {
     Object.assign(current, actor.scheduledContracts, actor.contracts);
-    const command = actor.session?.initialize?.command;
+    const command = actor.initialize?.command;
     if (command) current[command.commandName] = command;
   });
   return Object.assign(current, release.scheduledContracts, contracts);

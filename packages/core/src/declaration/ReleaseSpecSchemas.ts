@@ -1,15 +1,10 @@
-import {
-  encodedShapeSchema,
-  makeShapeCodecs,
-  PrimitiveKind,
-  type IEncodedShape,
-} from '@zerospin/shapes';
+import { encodedShapeSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import { AccessDeclarationSchema } from '../actor/ActorAccessSchema.ts';
 import { isBackgroundActor } from '../actor/isSubscriptionActor.ts';
-import { matchesMembershipIdentity } from '../actor/matchesMembershipIdentity.ts';
+import { matchesIdentityColumns } from '../actor/matchesIdentityColumns.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import type { IContinuationReference } from '../contracts/ContractOperationsSchema.ts';
 import {
@@ -63,11 +58,11 @@ export const ActorSpecSchema = Schema.Struct({
   name: Schema.String,
   subscribable: Schema.optionalKey(Schema.Literal(true)),
   version: VersionSchema,
-  membership: Schema.optionalKey(Schema.NonEmptyString),
-  ownerWide: Schema.optionalKey(
+  identities: Schema.optionalKey(
     Schema.Struct({
-      identityShape: encodedShapeSchema.check(Schema.isMinProperties(1)),
-      identity: Schema.JsonObject.check(Schema.isMinProperties(1)),
+      modelName: Schema.NonEmptyString,
+      definition: SelectionDefinitionSchema,
+      joinedModels: Schema.Array(Schema.NonEmptyString),
     }),
   ),
   authentication: Schema.optionalKey(
@@ -79,14 +74,10 @@ export const ActorSpecSchema = Schema.Struct({
   exposedModels: Schema.optionalKey(
     Schema.Record(Schema.String, ModelSpecSchema),
   ),
-  session: Schema.optionalKey(
+  initialize: Schema.optionalKey(
     Schema.Struct({
-      initialize: Schema.optionalKey(
-        Schema.Struct({
-          commandName: Schema.NonEmptyString,
-          contractVersion: VersionSchema,
-        }),
-      ),
+      commandName: Schema.NonEmptyString,
+      contractVersion: VersionSchema,
     }),
   ),
   selections: Schema.Record(
@@ -186,36 +177,6 @@ function validSelectionInputs(
   );
 }
 
-function matchesOwnerWideIdentity(
-  shape: IEncodedShape,
-  identity: Schema.JsonObject,
-) {
-  if (
-    Object.values(shape).some(
-      field => field.nullable || 'defaultValue' in field,
-    )
-  )
-    return false;
-  // Catalog shapes retain the portable scalar descriptors. The authored
-  // constructor also checks a JSON field's application-specific schema.
-  const portableShape = mapValues(shape, field => {
-    if (field.kind === PrimitiveKind.Date) {
-      return { kind: field.kind, nullable: field.nullable };
-    }
-    if (field.kind === PrimitiveKind.Json)
-      return { ...field, schema: Schema.Json };
-    return field;
-  });
-  return (
-    Schema.decodeUnknownOption(
-      makeShapeCodecs(portableShape).portableCompleteCodec,
-      {
-        onExcessProperty: 'error',
-      },
-    )(identity)._tag === 'Some'
-  );
-}
-
 /** Both registration and an independently deployed release must prove the same Actor facts. */
 export function checkActorSpec(
   actor: IActorSpec,
@@ -225,13 +186,12 @@ export function checkActorSpec(
   ownerModels: Readonly<
     Record<string, Readonly<Record<number, typeof ModelSpecSchema.Type>>>
   >,
-  addressFields: readonly string[],
+  family: 'aggregate' | 'service',
 ) {
   if (actor.name === 'system') return 'Reserved Actor name system';
   const ownedModels = actor.ownedModels ?? {};
   if (
-    (actor.onEvaluatedCommand &&
-      (actor.authorize || (!actor.ownerWide && !actor.authentication))) ||
+    (actor.onEvaluatedCommand && (actor.authorize || !actor.authentication)) ||
     (!actor.onEvaluatedCommand &&
       (actor.ownedModels || actor.scheduledContracts)) ||
     Object.keys(ownedModels).some(name => {
@@ -249,9 +209,18 @@ export function checkActorSpec(
     ...ownerModels,
     ...mapValues(ownedModels, model => ({ [model.version]: model })),
   };
-  const fields = new Set(addressFields);
   const background = isBackgroundActor(actor);
-  if (background) fields.add('aggregateId');
+  const fields = new Set<string>();
+  if (actor.subscribable) {
+    if (family === 'aggregate') {
+      fields.add('serviceName');
+    } else {
+      fields.add('aggregateName');
+      fields.add('aggregateId');
+    }
+  } else if (family === 'aggregate') {
+    fields.add('aggregateId');
+  }
   const identity = actor.authentication?.identity;
   if (
     fields.has('aggregateId') &&
@@ -265,7 +234,7 @@ export function checkActorSpec(
       fields.add(name);
     }
   });
-  const initializer = actor.session?.initialize;
+  const initializer = actor.initialize;
   if (initializer) {
     const { commandName, contractVersion } = initializer;
     const contract = contracts[commandName]?.[contractVersion];
@@ -289,13 +258,12 @@ export function checkActorSpec(
   };
   if (
     !background &&
-    (actor.subscribable ||
-      (actor.exposedModels && !(actor.authentication && actor.session)))
+    (actor.subscribable || (actor.exposedModels && !actor.authentication))
   ) {
     return 'Subscription requires a read-only Actor';
   }
-  if (actor.session && !actor.exposedModels) {
-    return 'Session requires exposedModels on the Actor';
+  if (actor.initialize && !actor.exposedModels) {
+    return 'Session initializer requires exposedModels on the Actor';
   }
   if (
     Object.keys(actor.contracts).some(name =>
@@ -355,40 +323,25 @@ export function checkActorSpec(
   ) {
     return 'Invalid Actor selection';
   }
-  if (actor.membership) {
-    const version = actor.models[actor.membership];
+  if (actor.identities) {
+    const { modelName, definition, joinedModels } = actor.identities;
+    const version = actor.models[modelName];
     const model =
-      version === undefined ? undefined : models[actor.membership]?.[version];
+      version === undefined ? undefined : ownerModels[modelName]?.[version];
     if (
       !identity ||
       !model ||
-      !matchesMembershipIdentity(identity, model.propertiesShape) ||
+      !matchesIdentityColumns(identity, model.propertiesShape) ||
+      (Array.isArray(definition.config) &&
+        definition.config[0] === 'sql-selection-v2') ||
+      !validSelectionInputs(definition.config, new Set()) ||
+      joinedModels.some(
+        name => !ownerModels[name]?.[actor.models[name] ?? 0],
+      ) ||
       background
     ) {
-      return 'Invalid Actor membership declaration';
+      return 'Invalid Actor discovery declaration';
     }
-  }
-  if (actor.ownerWide) {
-    if (
-      actor.authentication ||
-      actor.membership ||
-      actor.session ||
-      actor.authorize ||
-      actor.accessSchema ||
-      actor.identityBindings ||
-      actor.subscribable ||
-      actor.exposedModels ||
-      Object.keys(all).length ||
-      actor.guards.length ||
-      Object.keys(actor.selections).length ||
-      !matchesOwnerWideIdentity(
-        actor.ownerWide.identityShape,
-        actor.ownerWide.identity,
-      )
-    ) {
-      return 'Invalid owner-wide Actor declaration';
-    }
-    return true;
   }
   if (background) return true;
   if (!actor.authentication) return 'Actor requires authentication';
@@ -620,9 +573,7 @@ export function getFreshOperationContractNames(
     ...actors.flatMap(actor => [
       ...Object.keys(actor.contracts),
       ...Object.keys(actor.scheduledContracts ?? {}),
-      ...(actor.session?.initialize
-        ? [actor.session.initialize.commandName]
-        : []),
+      ...(actor.initialize ? [actor.initialize.commandName] : []),
     ]),
   ]);
   return new Set(
@@ -807,9 +758,9 @@ export const ReleaseSpecSchema = Schema.Union([
       }
       if (
         release.actors[actor.name] !== actor.version ||
-        (actor.session?.initialize !== undefined &&
-          release.contracts[actor.session.initialize.commandName] !==
-            actor.session.initialize.contractVersion) ||
+        (actor.initialize !== undefined &&
+          release.contracts[actor.initialize.commandName] !==
+            actor.initialize.contractVersion) ||
         Object.keys(actor.scheduledContracts ?? {}).some(
           name => release.contracts[name] !== actor.scheduledContracts?.[name],
         ) ||
@@ -835,7 +786,7 @@ export const ReleaseSpecSchema = Schema.Union([
         actor,
         spec.contracts,
         spec.models,
-        'aggregate' in spec ? ['aggregateId'] : [],
+        'aggregate' in spec ? 'aggregate' : 'service',
       );
       if (valid !== true) return valid;
     }

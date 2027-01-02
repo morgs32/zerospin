@@ -117,12 +117,15 @@ export function validateDeclarationMetadata(system: ISystem): void {
         throw new Error(`Actor key ${actorName} must match ${actor.name}`);
       }
       validateActor(actor, sources, contracts);
+      const query = actor.capturedIdentities;
       if (
-        actor.membership &&
-        !Object.hasOwn(release.models, actor.membership)
+        query &&
+        [query.model.modelName, ...query.joinedModels].some(
+          name => release.models[name] !== query.models[name],
+        )
       ) {
         throw new Error(
-          `Actor ${actorName} membership must use a model owned by ${context}`,
+          `Actor ${actorName} identities must use models owned by ${context}`,
         );
       }
       const ownedModels = actor.ownedModels ?? {};

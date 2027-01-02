@@ -56,9 +56,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     command: IAdmittedAggregateCommand;
     execution: Semaphore.Semaphore;
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
-    captureMemberships?: Parameters<
+    captureActorDiscoveries?: Parameters<
       typeof materializeCommandTx
-    >[1]['captureMemberships'];
+    >[1]['captureActorDiscoveries'];
     source: 'pull' | 'push' | 'predecessor';
     selectionFanout?: Pick<
       ReturnType<typeof makeSelectionFanoutQueue>,
@@ -222,7 +222,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     const materialize = execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
-        captureMemberships: props.captureMemberships,
+        captureActorDiscoveries: props.captureActorDiscoveries,
         commitWithRecovery,
         aggregateRelease,
         key,

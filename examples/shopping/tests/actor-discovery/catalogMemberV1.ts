@@ -37,7 +37,7 @@ export const catalogMemberV1 = makeActor({
   definition: defineServiceActor({ name: 'catalogMember' }),
   version: 1,
   db,
-  membership: 'catalogMembership',
+  identities: db.findMany(catalogMembershipV1),
   authentication: {
     identity,
     credentialsSchema: Schema.Struct({
@@ -82,7 +82,6 @@ export const catalogMemberV1 = makeActor({
       }
     }),
   exposedModels: models,
-  session: {},
   selections: {
     catalogMembership: db.findMany(catalogMembershipV1),
     catalogActivity: db.findMany(catalogActivity),

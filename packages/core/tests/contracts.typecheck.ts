@@ -533,7 +533,6 @@ export function serviceActorAuthorizationExamples() {
     version: 1,
     db: makeQueryDbVersion({ models: { cartItem: models.cartItem } }),
     exposedModels: {},
-    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Struct({ token: Schema.String }),

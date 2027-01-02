@@ -32,6 +32,7 @@ import { getLocalServiceVersionChain } from '../../src/ownerOperations/releaseRe
 import type { IServiceActorSessionAdmission } from '../../src/ownerOperations/validateNativeActorSession.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
+import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
@@ -608,7 +609,7 @@ it('resumes a hibernated Service socket at its durable checkpoint', async () => 
 });
 
 it.each([1, 2] as const)(
-  'follows Service release %d for authorized sockets without membership',
+  'keeps the Service release %d feed after all authorized sockets close',
   async serviceVersion => {
     const address = { ...release, serviceVersion };
     const actor =
@@ -679,10 +680,6 @@ it.each([1, 2] as const)(
         }),
       ),
     );
-    const membershipAt = () =>
-      runInDurableObject(memberRepo, (_, state) =>
-        state.storage.kv.get('actor-demand/membership'),
-      );
     const socketLocks = () =>
       runInDurableObject(memberRepo, (_, { storage }) =>
         Array.from(
@@ -731,11 +728,6 @@ it.each([1, 2] as const)(
       _tag: 'Success',
       success: { _tag: 'Success' },
     });
-    if (serviceVersion === 1) {
-      await expect
-        .poll(membershipAt)
-        .toMatchObject({ wanted: true, through: 1 });
-    }
     const withdrawn = await source.executeDirectCommand({
       command: {
         ...address,
@@ -749,11 +741,6 @@ it.each([1, 2] as const)(
       _tag: 'Success',
       success: { _tag: 'Success' },
     });
-    if (serviceVersion === 1) {
-      await expect
-        .poll(membershipAt)
-        .toMatchObject({ wanted: false, through: 2 });
-    }
     await expect
       .poll(() => second.frames.at(-1))
       .toMatchObject({
@@ -784,20 +771,37 @@ it.each([1, 2] as const)(
         serviceIndex: 3,
       });
 
-    const subscriptions = () =>
-      systemRepo.countServiceActorSubscriptions({
+    const acknowledged = () =>
+      systemRepo.readServiceActorSubscriptionProgress({
         systemId: key.systemId,
         ...address,
         actorName: actor.name,
         identityKey: '{"id":"rsv_member"}',
       });
-    expect(await subscriptions()).toBe(1);
+    await expect.poll(acknowledged).toEqual([3]);
     second.socket.close();
-    await expect.poll(subscriptions, { timeout: 5000 }).toBe(0);
     if (serviceVersion === 1) {
       await expect.poll(socketLocks, { timeout: 5000 }).toEqual([]);
     }
+    const offline = await source.executeDirectCommand({
+      command: {
+        ...address,
+        origin: 'direct',
+        commandName: 'createReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          reservationId: 'rsv_afterClose',
+          expiresAt: 300,
+        }),
+      },
+    });
+    expect(offline.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
+    await expect.poll(acknowledged).toEqual([4]);
   },
+  20000,
 );
 
 it.each([
@@ -881,7 +885,7 @@ it('recovers a committed add-and-remove batch after a lost socket wake', async (
   await expect
     .poll(
       () =>
-        systemRepo.countServiceActorSubscriptions({
+        systemRepo.readServiceActorSubscriptionProgress({
           systemId: key.systemId,
           ...release,
           actorName: actor.name,
@@ -889,17 +893,16 @@ it('recovers a committed add-and-remove batch after a lost socket wake', async (
         }),
       { timeout: 6000 },
     )
-    .toBe(1);
-  // The test delivers the two archived evaluations together and omits the fast wake.
-  expect(
-    (
-      await chain.withdrawActorSubscription({
-        actorName: actor.name,
-        actorVersion: actor.version,
-        identity: claims.identity,
-      })
-    ).result._tag,
-  ).toBe('Success');
+    .toEqual([0]);
+  // Hold Chain delivery while the test commits both positions in one Actor batch.
+  using heldDelivery = vi
+    .spyOn(
+      ServiceActorVersionRepo.prototype,
+      'actorVersionRepoFanoutSubscriber',
+    )
+    .mockImplementation(() => {
+      throw new Error('Held Actor delivery');
+    });
 
   const commands = [
     {
@@ -989,6 +992,7 @@ it('recovers a committed add-and-remove batch after a lost socket wake', async (
   );
   await evictDurableObject(batchRepo, { webSockets: 'hibernate' });
   await runDurableObjectAlarm(batchRepo);
+  heldDelivery.mockRestore();
   const checkpoint = { serviceIndex: 2, dispositionChainHash: finalHash };
   await expect
     .poll(() => client.frames.slice(afterResume))

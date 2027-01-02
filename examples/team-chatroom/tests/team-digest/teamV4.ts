@@ -1,9 +1,4 @@
-import {
-  makeIdentity,
-  makeQueryDbVersion,
-  prefixId,
-  primitives,
-} from '@zerospin/sdk';
+import { makeQueryDbVersion } from '@zerospin/sdk';
 import {
   defineAggregateActor,
   makeActor,
@@ -12,6 +7,8 @@ import {
 } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 
+import { authorizeMember } from '../../src/zerospin/actors/authorizeMember.ts';
+import { authentication } from '../../src/zerospin/authenticate.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Observe the same membership rows as Team.
 import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
 
@@ -21,6 +18,21 @@ import { readAdminChange, scheduledContracts, teamV3 } from './teamV3.ts';
 const member = upgradeActor({
   from: teamV3.actors.member,
   version: 4,
+  identities: null,
+  scheduledContracts: {},
+  onEvaluatedCommand: () => Effect.void,
+});
+
+const db = makeQueryDbVersion({ models: { membership: membershipV1 } });
+const digestMember = makeActor({
+  definition: defineAggregateActor({ name: 'digestMember' }),
+  version: 1,
+  authentication,
+  authorize: authorizeMember,
+  db,
+  identities: db.findMany(membershipV1),
+  selections: {},
+  scheduledContracts,
   onEvaluatedCommand: ({
     cancelScheduledCommand,
     scheduleCommand,
@@ -28,7 +40,6 @@ const member = upgradeActor({
     identity,
   }) => {
     if (
-      identity.userId === 'user_bob' ||
       command.commandName !== 'setTeamAdmin' ||
       command.outcome._tag !== 'Success'
     ) {
@@ -40,10 +51,11 @@ const member = upgradeActor({
     if (!admin) {
       return userId === recipientId ? cancelScheduledCommand(key) : Effect.void;
     }
-    if (userId !== 'user_bob') return Effect.void;
     return scheduleCommand(sendDigestV1, {
       key,
-      at: command.outcome.finalizedAt.getTime() + 5000,
+      at:
+        command.outcome.finalizedAt.getTime() +
+        (userId === recipientId ? 5000 : 600_000),
       payload: {
         recipientId,
         throughIndex: command.aggregateIndex,
@@ -53,49 +65,10 @@ const member = upgradeActor({
   },
 });
 
-// The successor observes Bob's job from a different Actor address, with the same authored occurrence key.
-const bobDigest = makeActor({
-  definition: defineAggregateActor({ name: 'bobDigest' }),
-  version: 1,
-  ownerWide: {
-    identityShape: makeIdentity({ recipient: primitives.text() }),
-    identity: { recipient: 'user_bob' },
-  },
-  db: makeQueryDbVersion({ models: { membership: membershipV1 } }),
-  selections: {},
-  scheduledContracts,
-  onEvaluatedCommand: ({ db, scheduleCommand, command, identity }) =>
-    Effect.gen(function* () {
-      if (
-        command.commandName !== 'setTeamAdmin' ||
-        command.outcome._tag !== 'Success'
-      ) {
-        return;
-      }
-      const { userId, admin } = readAdminChange(command.payload);
-      if (!admin) return;
-      const member = yield* db.findFirst(membershipV1, {
-        where: { id: { eq: prefixId(membershipV1, identity.recipient) } },
-      });
-      if (!member) return;
-      yield* scheduleCommand(sendDigestV1, {
-        key: `digest/${identity.recipient}`,
-        at:
-          command.outcome.finalizedAt.getTime() +
-          (userId === 'user_bob' ? 5000 : 600_000),
-        payload: {
-          recipientId: identity.recipient,
-          throughIndex: command.aggregateIndex,
-          flavor: 'successor',
-        },
-      });
-    }),
-});
-
 export const teamV4 = upgradeAggregate({
   rebuildFrom: teamV3,
   version: 4,
-  actors: { member, bobDigest },
+  actors: { member, digestMember },
   scheduledContracts,
   onEvaluatedCommand: ({ scheduleCommand, command }) => {
     if (

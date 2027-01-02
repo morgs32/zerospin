@@ -159,6 +159,8 @@ describe('Service selection subscriptions', () => {
           db: yield* openHarnessDb(makeResourceDbConfig({ models })),
           release,
           selection: {
+            aggregateName: 'organization',
+            serviceName: 'users',
             aggregateId: 'red',
             actorName: 'memberProfilePublisher',
             actorVersion: 2,

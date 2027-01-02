@@ -1025,7 +1025,7 @@ it('retains the Aggregate Actor Repo socket and Node binding across hibernation'
   connection.socket.close(1000, 'test complete');
 }, 20_000);
 
-it('shares one ordered socket feed and withdraws it after the last Node closes', async () => {
+it('shares one ordered feed per identity and retains it after the last Node closes', async () => {
   const aggregateId = 'acc_sharedSocketFeed';
   const { source, history, phone, binding } = await registerPhone(aggregateId);
   const { claims, repo, projection, snapshotRequest } = viewer(aggregateId);
@@ -1069,7 +1069,11 @@ it('shares one ordered socket feed and withdraws it after the last Node closes',
       await runDurableObjectAlarm(repo);
       return response.result;
     }).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 0 } });
-    expect(await runInDurableObject(history, actorCursors)).toEqual([]);
+    const { result }: IRpcEnvelope<IRepoTableData> =
+      await history.getRepoTableRows({
+        tableName: 'actorVersionRepoFanoutSubscribers',
+      });
+    expect(result).toMatchObject({ _tag: 'Success', success: { rows: [] } });
   }
 
   const connect = async (nodeId: string, view: ReturnType<typeof viewer>) => {
@@ -1169,7 +1173,7 @@ it('shares one ordered socket feed and withdraws it after the last Node closes',
   await pollSocket(async () => {
     await runDurableObjectAlarm(other.repo);
     return runInDurableObject(history, actorCursors);
-  }).toHaveLength(1);
+  }).toHaveLength(2);
 
   firstSocket.socket.close();
   await pollSocket(() =>
@@ -1181,12 +1185,12 @@ it('shares one ordered socket feed and withdraws it after the last Node closes',
           .filter(socket => socket.readyState === WebSocket.OPEN).length,
     ),
   ).toBe(1);
-  expect(await runInDurableObject(history, actorCursors)).toHaveLength(1);
+  expect(await runInDurableObject(history, actorCursors)).toHaveLength(2);
   secondSocket.socket.close();
   await pollSocket(async () => {
     await runDurableObjectAlarm(repo);
     return runInDurableObject(history, actorCursors);
-  }).toEqual([]);
+  }).toHaveLength(2);
   expect(await projection()).toEqual({ head: 1 });
 }, 20_000);
 
@@ -1414,8 +1418,8 @@ it('recovers a missed live patch from a restarted Repo and rechecks the tail bef
   socket.close();
 }, 20_000);
 
-it('reconciles lost subscribe and unsubscribe replies across close and reconnect', async () => {
-  const aggregateId = 'acc_socketDemandRace';
+it('recovers a lost enrollment reply even after the last socket closes', async () => {
+  const aggregateId = 'acc_lostEnrollmentReply';
   const { history, phone } = await registerPhone(aggregateId);
   const { claims, repo, projection } = viewer(aggregateId);
   let subscribing = false;
@@ -1423,18 +1427,17 @@ it('reconciles lost subscribe and unsubscribe replies across close and reconnect
   let subscribed = false;
   const subscribe =
     AggregateVersionChain.prototype.enrollActorFromImportedCheckpoint;
-  vi.spyOn(
-    AggregateVersionChain.prototype,
-    'enrollActorFromImportedCheckpoint',
-  ).mockImplementationOnce(
-    async function (this: AggregateVersionChain, request) {
-      subscribing = true;
-      await finishSubscribe.promise;
-      await subscribe.call(this, request);
-      subscribed = true;
-      throw new Error('Lost subscribe response after commit');
-    },
-  );
+  using enroll = vi
+    .spyOn(AggregateVersionChain.prototype, 'enrollActorFromImportedCheckpoint')
+    .mockImplementationOnce(
+      async function (this: AggregateVersionChain, request) {
+        subscribing = true;
+        await finishSubscribe.promise;
+        await subscribe.call(this, request);
+        subscribed = true;
+        throw new Error('Lost subscribe response after commit');
+      },
+    );
   const first = observeSocket(
     await repo.fetch(viewerRequest(claims, phone.nodeId)),
   );
@@ -1447,71 +1450,34 @@ it('reconciles lost subscribe and unsubscribe replies across close and reconnect
           .getWebSockets()
           .filter(socket => socket.readyState === WebSocket.OPEN).length,
     );
+  const recovering = runDurableObjectAlarm(repo);
   try {
-    await pollSocket(async () => {
-      await runDurableObjectAlarm(repo);
-      return subscribing;
-    }).toBe(true);
+    await pollSocket(() => subscribing).toBe(true);
     first.socket.close();
     await pollSocket(connections).toBe(0);
   } finally {
     finishSubscribe.resolve();
   }
+  await recovering;
   await pollSocket(() => subscribed).toBe(true);
   await pollSocket(async () => {
     await runDurableObjectAlarm(repo);
+    return enroll.mock.calls.length;
+  }).toBe(2);
+  await pollSocket(async () => {
+    await runDurableObjectAlarm(repo);
     return cursors();
-  }).toEqual([]);
+  }).toEqual([expect.objectContaining({ acknowledgedAggregateIndex: 0 })]);
 
   const second = observeSocket(
     await repo.fetch(viewerRequest(claims, phone.nodeId)),
   );
-  await pollSocket(async () => {
-    await runDurableObjectAlarm(repo);
-    return cursors();
-  }).toHaveLength(1);
-  let withdrawing = false;
-  const finishWithdraw = Promise.withResolvers<void>();
-  let withdrawn = false;
-  const withdraw = AggregateVersionChain.prototype.withdrawActorSubscription;
-  vi.spyOn(
-    AggregateVersionChain.prototype,
-    'withdrawActorSubscription',
-  ).mockImplementationOnce(
-    async function (this: AggregateVersionChain, request) {
-      withdrawing = true;
-      await finishWithdraw.promise;
-      await withdraw.call(this, request);
-      withdrawn = true;
-      throw new Error('Lost unsubscribe response after commit');
-    },
-  );
-  second.socket.close();
-  let third;
-  try {
-    await pollSocket(async () => {
-      await runDurableObjectAlarm(repo);
-      return withdrawing;
-    }).toBe(true);
-    third = observeSocket(
-      await repo.fetch(viewerRequest(claims, phone.nodeId)),
-    );
-    await pollSocket(connections).toBe(1);
-  } finally {
-    finishWithdraw.resolve();
-  }
-  await pollSocket(() => withdrawn).toBe(true);
-  await pollSocket(async () => {
-    await runDurableObjectAlarm(repo);
-    return cursors();
-  }).toMatchObject([{ acknowledgedAggregateIndex: 0 }]);
+  await pollSocket(connections).toBe(1);
+  expect(await cursors()).toHaveLength(1);
   expect(await projection()).toEqual({ head: 0 });
-
-  third.socket.close();
-  await pollSocket(async () => {
-    await runDurableObjectAlarm(repo);
-    return cursors();
-  }).toEqual([]);
+  second.socket.close();
+  await pollSocket(connections).toBe(0);
+  expect(await cursors()).toHaveLength(1);
 }, 20_000);
 
 it.each([

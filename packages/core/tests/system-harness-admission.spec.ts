@@ -137,7 +137,6 @@ describe('Service harness admission', () => {
           db,
           selections: { message: db.findMany(messageV1) },
           exposedModels: models,
-          session: {},
           authentication: readerV1.authentication,
           authorize: () =>
             Effect.sync(() => {

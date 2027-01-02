@@ -1745,7 +1745,7 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
         return undefined;
       }),
     );
-    using initialize = vi.spyOn(actor.session.initialize!, 'payload');
+    using initialize = vi.spyOn(actor.initialize!, 'payload');
     const failure = await config.managedRuntime.runPromise(
       decodeAggregateSession({
         aggregateName,

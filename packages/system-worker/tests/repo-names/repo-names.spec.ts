@@ -490,7 +490,6 @@ describe('Actor Release specs', () => {
       version: 1,
       db,
       exposedModels: db.models,
-      session: {},
       authentication: viewer.authentication,
       contracts: {},
       selections: {
@@ -545,7 +544,6 @@ describe('Actor Release specs', () => {
       version: 1,
       db,
       exposedModels: db.models,
-      session: {},
       authentication: viewer.authentication,
       contracts: {},
       selections: {
@@ -577,7 +575,6 @@ describe('Actor Release specs', () => {
         version: 2,
         db: extendedDb,
         exposedModels: extendedDb.models,
-        session: {},
         selections: {
           agentReservation: extendedDb.findMany(agentReservationV1),
         },
@@ -706,7 +703,6 @@ describe('Actor Release specs', () => {
       version: 1,
       db: operator.db,
       exposedModels: operator.exposedModels,
-      session: {},
       authentication: {
         identity: makeIdentity({ userId: primitives.text() }),
         credentialsSchema,
@@ -882,7 +878,6 @@ describe('Inverse cardinality', () => {
         version: 1,
         db,
         exposedModels,
-        session: {},
         authentication: accountV1.actors.viewer.authentication,
         contracts: {},
         selections: { projectionChild: db.findMany(childV2) },
@@ -1213,7 +1208,6 @@ function receiptHistory() {
     version: 1,
     db,
     exposedModels: models,
-    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('reader'),
