@@ -264,21 +264,21 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     const services = scheduledOnly
       ? []
       : (hosted?.owners?.services ??
-        Object.entries(system.services).flatMap(([serviceName, service]) => {
-          const startupVersions = Object.values(service.releases)
-            .filter(
-              release =>
-                !release.retired &&
-                !isReleaseClosed(kv, {
-                  serviceName,
-                  serviceVersion: release.version,
-                }),
-            )
-            .map(release => release.version);
-          return startupVersions.length === 0
-            ? []
-            : [{ serviceName, startupVersions }];
-        }));
+        Object.values(
+          mapValues(system.services, (service, serviceName) => ({
+            serviceName,
+            startupVersions: Object.values(service.releases)
+              .filter(
+                release =>
+                  !release.retired &&
+                  !isReleaseClosed(kv, {
+                    serviceName,
+                    serviceVersion: release.version,
+                  }),
+              )
+              .map(release => release.version),
+          })),
+        ).filter(({ startupVersions }) => startupVersions.length > 0));
 
     const serviceStartups = new Map(
       services.map(service => [
