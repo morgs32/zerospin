@@ -72,7 +72,7 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
   readHostedActivation,
-  readHostedServing,
+  readScheduledHostedAttempt,
   recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
 import {
@@ -471,9 +471,8 @@ export class SystemRepo extends SystemRepoBase {
         });
       }),
       () =>
-        readHostedServing(this.ctx.storage.kv).activatingAttemptId !==
-          undefined ||
-        recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
+        recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined ||
+        readScheduledHostedAttempt(this.ctx.storage.kv) !== undefined,
     );
   }
 

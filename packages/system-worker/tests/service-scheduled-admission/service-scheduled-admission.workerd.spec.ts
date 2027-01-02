@@ -7,7 +7,9 @@ import { env, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, vi } from 'vitest';
 
+import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { makeReservationSystem, system } from './system.ts';
@@ -15,6 +17,79 @@ import { makeReservationSystem, system } from './system.ts';
 afterEach(reset);
 const it = testIn('service-scheduled-admission');
 const wakeTest = testIn('service-scheduled-wake');
+
+wakeTest(
+  'rejects physical Actor pages outside the ServiceVersionRepo address before waking either Repo',
+  async () => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+        .result._tag,
+    ).toBe('Success');
+    expect((await catalog.initialize()).result._tag).toBe('Success');
+
+    const key = {
+      systemId: getInstanceSystemId(),
+      serviceName: 'reservations',
+      serviceVersion: 1,
+    };
+    const actorKey = {
+      ...key,
+      actorName: 'reminder',
+      actorVersion: 1,
+      identity: { team: 'team-one' },
+    };
+    const repo = env.SERVICE_VERSION_REPO.getByName(
+      Effect.runSync(serviceVersionRepoNameUtils.makeName(key)),
+    );
+    const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
+    );
+
+    expect((await repo.activateScheduling([actorKey])).result._tag).toBe(
+      'Success',
+    );
+    const deadline = Date.UTC(2100, 0);
+    const clearAndDefer = async (
+      _: unknown,
+      { storage }: DurableObjectState,
+    ) => {
+      const setAlarm = storage.setAlarm.bind(storage);
+      vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+        setAlarm(deadline),
+      );
+      await storage.deleteAlarm();
+    };
+    await runInDurableObject(repo, clearAndDefer);
+    await runInDurableObject(actor, clearAndDefer);
+
+    const readAlarms = () =>
+      Promise.all([
+        runInDurableObject(repo, (_, { storage }) => storage.getAlarm()),
+        runInDurableObject(actor, (_, { storage }) => storage.getAlarm()),
+      ]);
+
+    for (const patch of [
+      { systemId: 'another-system' },
+      { serviceName: 'another-owner' },
+      { serviceVersion: 2 },
+    ]) {
+      expect(
+        (await repo.activateScheduling([actorKey, { ...actorKey, ...patch }]))
+          .result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'actor-capability-mismatch' },
+      });
+      expect(await readAlarms()).toEqual([null, null]);
+    }
+
+    expect((await repo.activateScheduling([actorKey])).result._tag).toBe(
+      'Success',
+    );
+    expect(await readAlarms()).toEqual([deadline, deadline]);
+  },
+);
 
 it('recovers a lost scheduled admission after handoff and admits the next occurrence once', async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');

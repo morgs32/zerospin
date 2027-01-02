@@ -15,6 +15,7 @@ import {
 } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
 import {
   evictDurableObject,
+  reset,
   runDurableObjectAlarm,
   runInDurableObject,
   SELF,
@@ -23,7 +24,7 @@ import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Inspect and pause Chain admission in the real system Worker. */
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
@@ -162,6 +163,10 @@ beforeEach(async () => {
   const api = getNativeSystemApi(getInstanceSystemId());
   await Effect.runPromise(api.acceptSystemSpec());
   await Effect.runPromise(api.initialize());
+});
+
+afterEach(async () => {
+  await reset();
 });
 
 it('requires a release that declares a scheduling hook and contract', () => {

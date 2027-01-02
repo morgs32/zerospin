@@ -118,8 +118,8 @@ export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }
 
-/** Reconstruct the final commit from the catalog already installed for this attempt. */
-export function readHostedActivation(kv: IKv) {
+/** Scheduler activation keeps the installed attempt recoverable through its serving receipt. */
+export function readScheduledHostedAttempt(kv: IKv) {
   const { activatingAttemptId, specHash } = readHostedServing(kv);
   if (activatingAttemptId === undefined) return undefined;
   const pending = kv.get<IBegin>(
@@ -128,11 +128,30 @@ export function readHostedActivation(kv: IKv) {
   if (!pending || pending.spec.hash !== specHash) {
     throw new Error('hosted-deployment-conflict');
   }
+  const { aggregates, services } = pending.spec;
+  if (
+    Object.values(aggregates).some(
+      owner => owner.scheduleDispatcher !== undefined,
+    ) ||
+    Object.values(services).some(
+      owner => owner.scheduleDispatcher !== undefined,
+    )
+  ) {
+    return pending;
+  }
+  return undefined;
+}
+
+/** Reconstruct the final commit from the installed scheduled catalog and pins. */
+export function readHostedActivation(kv: IKv) {
+  const pending = readScheduledHostedAttempt(kv);
+  if (!pending) return undefined;
+  const { attemptId, acceptanceOrder, spec } = pending;
   return {
     action: 'commit',
-    attemptId: activatingAttemptId,
-    acceptanceOrder: pending.acceptanceOrder,
-    pins: readHostedPins(kv, specHash),
+    attemptId,
+    acceptanceOrder,
+    pins: readHostedPins(kv, spec.hash),
   } satisfies ICommand;
 }
 

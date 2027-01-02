@@ -991,7 +991,12 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
   const placement =
-    fixturePlacements[name === 'team-digest-hosted' ? 'team-digest' : name];
+    name === 'team-digest-alarm-scope'
+      ? ({
+          ...fixturePlacements['team-digest']!,
+          runner: { aggregateName: 'team', aggregateVersion: 3 },
+        } as const)
+      : fixturePlacements[name === 'team-digest-hosted' ? 'team-digest' : name];
   const pinnedAggregate =
     name === 'aggregate-adapter-failures-pinned' ||
     name === 'aggregate-adapter-failures-pinned-rebuild';
