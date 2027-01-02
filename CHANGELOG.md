@@ -1,3 +1,5 @@
+## 1.0.0-alpha.35
+
 ## 1.0.0-alpha.34
 
 Direct command callers now receive a flat `ICommandOutcome<S, F>`. Branch on `outcome._tag` and read `outcome.success` or `outcome.failure` alongside the original `outcome.finalizedAt`. A successful JSON `null` is a finalized result.
