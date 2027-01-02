@@ -388,9 +388,16 @@ export async function hostedDeployment(props: {
           throw new Error('hosted-deployment-conflict');
         }
         // Pending attempts and retirement markers can change while recovery is armed.
-        const { retained } = Effect.runSync(readAcceptedSystemSpecs(tx));
+        const { retained, acceptedPins } = Effect.runSync(
+          readAcceptedSystemSpecs(tx),
+        );
         Effect.runSync(
-          checkExecutableReleaseDependencies({ spec, retained, kv }),
+          checkExecutableReleaseDependencies({
+            spec,
+            retained,
+            acceptedPins,
+            kv,
+          }),
         );
         const attempt = { attemptId, acceptanceOrder, catalogOrder };
         if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
@@ -437,10 +444,12 @@ export async function hostedDeployment(props: {
       if (declaresRetirement) {
         const retirement = Effect.runSync(
           Effect.gen(function* () {
-            const { retained } = yield* readAcceptedSystemSpecs(tx);
+            const { retained, acceptedPins } =
+              yield* readAcceptedSystemSpecs(tx);
             return yield* checkExecutableReleaseDependencies({
               spec,
               retained,
+              acceptedPins,
               kv,
             });
           }).pipe(Effect.result),

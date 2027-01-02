@@ -10,7 +10,9 @@ import * as Effect from 'effect/Effect';
 import { usersService } from '../selection/mutualDefinitions.ts';
 import { saveProfile } from '../selection/saveProfileV1.ts';
 
-import { invitation, membership, organization } from './directoryModels.ts';
+import { invitation } from './invitationModelV1.ts';
+import { membership } from './membershipModelV1.ts';
+import { organization } from './organizationModelV1.ts';
 
 export const changeDirectoryV1 = makeContract({
   definition: defineAggregateContract('changeDirectory'),

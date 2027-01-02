@@ -77,6 +77,7 @@ const serviceOwner = Schema.Struct({
 });
 const systemSpecFields = {
   systemName: AuthoredNameSchema,
+  externalServiceReadProtocol: Schema.optionalKey(Schema.Literal(1)),
   aggregates: makeAuthoredNameRegistry(aggregateOwner),
   services: makeAuthoredNameRegistry(serviceOwner),
 };

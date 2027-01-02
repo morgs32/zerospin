@@ -112,7 +112,12 @@ export const prepareSystemSpecRegistration = Effect.fn(
     }
     incomingPins.add(bindingName);
   }
-  yield* checkExecutableReleaseDependencies({ spec, retained, kv });
+  yield* checkExecutableReleaseDependencies({
+    spec,
+    retained,
+    acceptedPins,
+    kv,
+  });
   const previous = yield* findCurrentSystemSpec(retained, currentHash);
   if (currentHash === spec.hash) return null;
   let row:
@@ -191,10 +196,11 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
   function* (
     ...[tx, kv, registration]: Parameters<typeof writeSystemSpecRegistration>
   ) {
-    const { retained } = yield* readAcceptedSystemSpecs(tx);
+    const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(tx);
     yield* checkExecutableReleaseDependencies({
       spec: registration.spec,
       retained,
+      acceptedPins,
       kv,
     });
     const currentHash = readCurrentSystemSpecHash(tx);

@@ -1,9 +1,12 @@
 import {
+  getDeclaredOwnerRelease,
   getReleaseDependencies,
   type IReleaseDependency,
 } from '@zerospin/core/system/getReleaseDependencies';
 import {
+  getOwnerReleaseBindingName,
   ownerReleaseKey,
+  type IOwnerReleaseIdentity,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -169,12 +172,68 @@ const planReleaseRetirements = Effect.fn('SystemRepo.planReleaseRetirements')(
   },
 );
 
+/** Each installed pin keeps the protocol advertised when its executable was accepted. */
+const checkExternalServiceReadProtocol = Effect.fn(
+  'SystemRepo.checkExternalServiceReadProtocol',
+)(function* (props: {
+  spec: ISystemSpec;
+  retained: readonly ISystemSpec[];
+  acceptedPins: ReadonlyMap<string, IOwnerReleaseIdentity>;
+  groups: readonly (readonly IOwnerRelease[])[];
+}) {
+  const { spec, retained, acceptedPins, groups } = props;
+  const snapshotsByHash = new Map(
+    retained.map(snapshot => [snapshot.hash, snapshot]),
+  );
+  const supportsInvocationRead = (release: IOwnerRelease) => {
+    const pin = acceptedPins.get(getOwnerReleaseBindingName(release));
+    const executable = pin ? snapshotsByHash.get(pin.specHash) : spec;
+    return executable?.externalServiceReadProtocol === 1;
+  };
+  const pendingGroups = new Map(
+    groups.flatMap(group =>
+      group.map(release => [ownerReleaseKey(release), group] as const),
+    ),
+  );
+  for (const source of getHostedReleases(spec)) {
+    const { owner, declared } = getDeclaredOwnerRelease(spec, source);
+    const sourceGroup = pendingGroups.get(ownerReleaseKey(source));
+    const sourceSupports = supportsInvocationRead(source);
+    for (const [contractName, version] of Object.entries(declared.external)) {
+      const apis =
+        owner.contractVersions[contractName]?.[version]?.external?.serviceApis;
+      for (const { serviceName, serviceVersion } of Object.values(apis ?? {})) {
+        const provider = { serviceName, serviceVersion };
+        const providerSupports = supportsInvocationRead(provider);
+        const ordinaryRead =
+          !isDeclaredRetired(spec, source) &&
+          sourceSupports &&
+          !providerSupports;
+        const retiringRead =
+          sourceGroup !== undefined &&
+          sourceGroup === pendingGroups.get(ownerReleaseKey(provider)) &&
+          (!sourceSupports || !providerSupports);
+        if (ordinaryRead || retiringRead) {
+          const incompatible = providerSupports ? source : provider;
+          return yield* new ExecutableReleaseDependencyError({
+            code: 'system-spec-invalid',
+            message:
+              `Cannot deploy ${describeRelease(source)} with external Service read ${contractName} to ${describeRelease(provider)}. ` +
+              `The executable for ${describeRelease(incompatible)} predates invocation-bound Service reads.`,
+          });
+        }
+      }
+    }
+  }
+});
+
 /** Recheck the graph at inspection, catalog acceptance and activation. */
 export const checkExecutableReleaseDependencies = Effect.fn(
   'SystemRepo.checkExecutableReleaseDependencies',
 )(function* (props: {
   spec: ISystemSpec;
   retained: readonly ISystemSpec[];
+  acceptedPins?: ReadonlyMap<string, IOwnerReleaseIdentity>;
   kv: SyncKvStorage;
 }) {
   const { spec, kv } = props;
@@ -219,5 +278,13 @@ export const checkExecutableReleaseDependencies = Effect.fn(
       extra: dependency,
     });
   }
-  return yield* planReleaseRetirements(props);
+  const groups = yield* planReleaseRetirements(props);
+  if (props.acceptedPins?.size) {
+    yield* checkExternalServiceReadProtocol({
+      ...props,
+      groups,
+      acceptedPins: props.acceptedPins,
+    });
+  }
+  return groups;
 });

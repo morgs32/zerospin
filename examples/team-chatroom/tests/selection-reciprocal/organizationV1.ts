@@ -8,9 +8,11 @@ import {
 } from '../selection/mutualDefinitions.ts';
 
 import { changeDirectoryV1 } from './changeDirectoryV1.ts';
-import { invitation, membership, organization } from './directoryModels.ts';
 import { directoryPublisherV1 } from './directoryPublisherV1.ts';
+import { invitation } from './invitationModelV1.ts';
 import { memberProfilePublisherV1 } from './memberProfilePublisherV1.ts';
+import { membership } from './membershipModelV1.ts';
+import { organization } from './organizationModelV1.ts';
 
 export const organizationV1 = makeAggregate({
   definition: organizationAggregate,

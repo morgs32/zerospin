@@ -1,11 +1,9 @@
 import { makeQueryDbVersion } from '@zerospin/sdk';
 import { defineAggregateActor, makeActor } from '@zerospin/sdk/server';
 
-import {
-  directoryMembership,
-  membership,
-  organization,
-} from './directoryModels.ts';
+import { directoryMembership } from './directoryMembershipModelV1.ts';
+import { membership } from './membershipModelV1.ts';
+import { organization } from './organizationModelV1.ts';
 
 const db = makeQueryDbVersion({ models: { organization, membership } });
 

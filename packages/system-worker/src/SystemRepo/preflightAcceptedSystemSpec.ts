@@ -136,6 +136,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       yield* checkExecutableReleaseDependencies({
         spec: incoming,
         retained,
+        acceptedPins,
         kv: props.kv,
       });
     }

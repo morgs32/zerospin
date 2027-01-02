@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtempDisposable, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
@@ -403,3 +404,104 @@ it('serves the next hosted deployment while the original external operation is o
     providerEffects: 1,
   });
 }, 150_000);
+
+it('refuses a new external reader of an incompatible pinned provider before hosted registration', async () => {
+  await using workspace = await mkdtempDisposable(
+    join(tmpdir(), 'zerospin-operation-legacy-provider-'),
+  );
+  await symlink(
+    fileURLToPath(new URL('../../../../node_modules', import.meta.url)),
+    join(workspace.path, 'node_modules'),
+  );
+  await using cleanup = new globalThis.AsyncDisposableStack();
+  const { first, confirm } = await stageDeployments(cleanup, workspace.path);
+  const { systemName, services } = first.bundle.systemSpec;
+  const legacyBody = {
+    systemName,
+    aggregates: {},
+    services: { users: services.users! },
+  };
+  const usersBinding = getOwnerReleaseBindingName({
+    serviceName: 'users',
+    serviceVersion: 1,
+  });
+  const legacy = {
+    ...first,
+    bundle: {
+      ...first.bundle,
+      systemSpec: { ...legacyBody, hash: hashSystemSpec(legacyBody) },
+      modules: first.bundle.modules.filter(
+        module => getOwnerReleaseBindingName(module) === usersBinding,
+      ),
+    },
+  };
+  const { active, activate, hostedDeployment, origin } = await startInstance(
+    cleanup,
+    workspace.path,
+    'legacy-provider-instance',
+    legacy,
+    first,
+  );
+  const initial = await activate(legacy, 0);
+  await confirm(initial, 0);
+  const api = makeSystemApi({ url: origin, secretKey }).getServiceApi(usersV1);
+  const lookup = { userId: 'usr_legacy', aggregateId: 'rsv_legacy' };
+  expect(
+    await Effect.runPromise(api.createUser({ ...lookup, username: 'rowan' })),
+  ).toMatchObject({
+    _tag: 'Success',
+  });
+  const before = await hostedDeployment({ action: 'read' });
+  const candidate = {
+    spec: first.bundle.systemSpec,
+    modules: first.bundle.modules.map(({ javascript, ...release }) => ({
+      release:
+        'serviceName' in release
+          ? {
+              serviceName: release.serviceName,
+              serviceVersion: release.serviceVersion,
+            }
+          : {
+              aggregateName: release.aggregateName,
+              aggregateVersion: release.aggregateVersion,
+            },
+      buildSha256: createHash('sha256').update(javascript).digest('hex'),
+    })),
+  };
+  const refusal = {
+    status: 'incompatible',
+    reason: expect.stringContaining(
+      'The executable for Service users@1 predates invocation-bound Service reads.',
+    ),
+  };
+  expect(
+    await hostedDeployment({ action: 'inspect', ...candidate }),
+  ).toMatchObject(refusal);
+  expect(
+    await hostedDeployment({
+      action: 'begin',
+      ...candidate,
+      attemptId: randomUUID(),
+      acceptanceOrder: 2,
+      expectedServingOrder: 1,
+      expectedCatalogOrder: 1,
+    }),
+  ).toMatchObject(refusal);
+  expect(await hostedDeployment({ action: 'read' })).toEqual(before);
+  const catalog = (
+    await active.getDurableObjectNamespace(
+      'SYSTEM_REPO',
+      'legacy-provider-instance',
+    )
+  ).getByName('system');
+  expect(
+    (await catalog.getAcceptedSystemSpec(candidate.spec.hash)).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(await Effect.runPromise(api.queries.findUsername(lookup))).toEqual({
+    _tag: 'Success',
+    success: 'rowan',
+  });
+});

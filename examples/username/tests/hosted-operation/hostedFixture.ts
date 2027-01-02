@@ -403,7 +403,14 @@ export async function startInstance(
     return { status: 'activated', deploymentId, servingDeploymentId } as const;
   };
 
-  return { active, activate, origin, ownerBindings, systemId };
+  return {
+    active,
+    activate,
+    hostedDeployment,
+    origin,
+    ownerBindings,
+    systemId,
+  };
 }
 
 interface IReceipt {

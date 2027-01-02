@@ -142,6 +142,7 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
   const { system } = props;
   const body = {
     systemName: system.name,
+    externalServiceReadProtocol: 1 as const,
     aggregates: projectSortedRecord(
       system.aggregates,
       ({ releases, scheduleDispatcher, retiredReleases }) => ({

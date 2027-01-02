@@ -574,10 +574,11 @@ const activateInitializedOwners = makeTx(
   yield* requireOwnerAttempt(kv, pending);
   yield* requireCurrentSystemSpec(tx, system.hash);
   if (!pending.hosted) {
-    const { retained } = yield* readAcceptedSystemSpecs(tx);
+    const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(tx);
     const groups = yield* checkExecutableReleaseDependencies({
       spec: system,
       retained,
+      acceptedPins,
       kv,
     });
     for (const group of groups) retireReleases(kv, group);
